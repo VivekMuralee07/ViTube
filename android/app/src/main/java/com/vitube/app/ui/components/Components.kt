@@ -356,14 +356,19 @@ fun rememberFilter(): (List<Item>) -> List<Item> {
 }
 
 @Composable
-fun VideoShelf(title: String, videos: List<Video>, onMore: (() -> Unit)? = null) {
+fun VideoShelf(title: String, videos: List<Video>, onMore: (() -> Unit)? = null, itemWidth: Dp = 220.dp, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     if (videos.isEmpty()) return
     val nav = LocalNav.current
     Column(Modifier.padding(bottom = 12.dp)) {
-        SectionHeader(title, onMore)
+        if (actionLabel != null && onAction != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectionHeader(title, onMore) }
+                TextButton(onClick = onAction, modifier = Modifier.padding(top = 8.dp, end = 8.dp)) { Text(actionLabel) }
+            }
+        } else SectionHeader(title, onMore)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(videos, key = { it.id }) { v ->
-                Column(Modifier.width(220.dp).clickable { nav.play(v, videos) }) {
+                Column(Modifier.width(itemWidth).clickable { nav.play(v, videos) }) {
                     Thumbnail(v, Modifier.fillMaxWidth(), corner = 10.dp)
                     Text(v.title.ifBlank { v.id }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     Text(v.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)

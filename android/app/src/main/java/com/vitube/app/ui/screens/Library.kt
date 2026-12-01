@@ -51,6 +51,8 @@ fun LibraryScreen() {
     val nav = LocalNav.current
     val lib by app.library.state.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf<String?>(null) }
+    val snackbar = com.vitube.app.ui.LocalSnackbar.current
     val watchHours = lib.progress.values.sumOf { it.positionMs } / 3_600_000
 
     Column(Modifier.fillMaxSize()) {
@@ -70,8 +72,12 @@ fun LibraryScreen() {
             val continueWatching = lib.history.map { it.video }.filter { v ->
                 lib.progress[v.id]?.let { p -> p.durationMs > 60_000 && p.positionMs > p.durationMs * 0.03 && p.positionMs < p.durationMs * 0.92 } == true
             }.take(20)
-            if (continueWatching.isNotEmpty()) item { VideoShelf("Continue watching", continueWatching) }
-            item { VideoShelf("History", lib.history.map { it.video }.take(15)) { nav.go("history") } }
+            if (continueWatching.isNotEmpty()) item {
+                VideoShelf("Continue watching", continueWatching, itemWidth = 150.dp, actionLabel = "Clear", onAction = { confirmClear = "continue" })
+            }
+            if (lib.history.isNotEmpty()) item {
+                VideoShelf("History", lib.history.map { it.video }.take(15), onMore = { nav.go("history") }, itemWidth = 150.dp, actionLabel = "Clear", onAction = { confirmClear = "history" })
+            }
             item { Entry(Icons.Default.History, "History", "${lib.history.size} videos") { nav.go("history") } }
             item { Entry(Icons.Default.WatchLater, "Watch later", "${lib.watchLater.size} videos") { nav.playlist("WL") } }
             item { Entry(Icons.Default.ThumbUp, "Liked videos", "${lib.liked.size} videos") { nav.playlist("LL") } }
@@ -92,6 +98,26 @@ fun LibraryScreen() {
                 Entry(Icons.AutoMirrored.Filled.PlaylistPlay, "No playlists yet", "Tap + to create one, or save playlists from YouTube") { creating = true }
             }
         }
+    }
+    confirmClear?.let { what ->
+        AlertDialog(
+            onDismissRequest = { confirmClear = null },
+            title = { Text(if (what == "history") "Clear watch history?" else "Clear Continue watching?") },
+            text = {
+                Text(
+                    if (what == "history") "All watched videos and resume positions are removed. This cannot be undone."
+                    else "Resume positions of unfinished videos are forgotten. Your watch history is kept.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (what == "history") app.library.clearHistory() else app.library.clearContinueWatching()
+                    snackbar(if (what == "history") "Watch history cleared" else "Continue watching cleared")
+                    confirmClear = null
+                }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = null }) { Text("Cancel") } },
+        )
     }
     if (creating) {
         var name by remember { mutableStateOf("") }

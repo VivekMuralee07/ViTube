@@ -100,6 +100,25 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
 /** Vertical uploads that aren't marked as Shorts usually say so in the title. */
 fun isVertical(v: Video) = Regex("""(?i)#shorts?\b|#vertical""").containsMatchIn(v.title)
 
+/** Puts one video from outside your subscriptions after every three subscription videos. */
+fun withDiscovery(mix: List<Video>, extra: List<Video>, seed: Int): List<Video> {
+    if (extra.isEmpty()) return mix
+    val others = extra.shuffled(kotlin.random.Random(seed)).toMutableList()
+    val seen = mix.map { it.id }.toMutableSet()
+    val out = mutableListOf<Video>()
+    mix.forEachIndexed { i, v ->
+        out += v
+        if (i % 3 == 2) {
+            while (others.isNotEmpty()) {
+                val o = others.removeAt(0)
+                if (seen.add(o.id)) { out += o; break }
+            }
+        }
+    }
+    others.filter { seen.add(it.id) }.take(20).let { out += it }
+    return out
+}
+
 fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): List<Video> {
     val rnd = kotlin.random.Random(seed)
     val byChannel = videos.filter { !it.isShort && !watched(it.id) }
@@ -133,7 +152,11 @@ fun HomeScreen() {
         scope.launch { listState.animateScrollToItem(0) }
     }
 
+    val discover by com.vitube.app.data.Discover.items.collectAsStateWithLifecycle()
     LaunchedEffect(lib.subscriptions.size) { Feed.load(lib.subscriptions) }
+    LaunchedEffect(feed != null) {
+        if (feed != null) com.vitube.app.data.Discover.load(lib.history.map { it.video }, feed.orEmpty())
+    }
     // Tapping the Home tab while already on Home: back to the top with a fresh mix.
     LaunchedEffect(Unit) { com.vitube.app.ui.homeReselect.collect { chip = "foryou"; reshuffle() } }
 
@@ -144,7 +167,13 @@ fun HomeScreen() {
             return@Column
         }
         if (progress < 1f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-        PullToRefreshBox(isRefreshing = progress < 1f, onRefresh = { reshuffle(); scope.launch { Feed.load(lib.subscriptions, force = true) } }) {
+        PullToRefreshBox(isRefreshing = progress < 1f, onRefresh = {
+            reshuffle()
+            scope.launch {
+                Feed.load(lib.subscriptions, force = true)
+                com.vitube.app.data.Discover.load(lib.history.map { it.video }, Feed.items.value.orEmpty(), force = true)
+            }
+        }) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,7 +186,12 @@ fun HomeScreen() {
                 // Home shows landscape videos only: no Shorts or other vertical videos.
                 val regular = all.filterNot { it.isShort || isVertical(it) }
                 val videos = when (chip) {
-                    "foryou" -> forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }
+                    "foryou" -> {
+                        val subscribed = lib.subscriptions.map { it.id }.toSet()
+                        val extra = filter(discover.map { Item.V(it) }).map { (it as Item.V).video }
+                            .filter { it.channelId !in subscribed && !isVertical(it) && app.library.progressRatio(it.id) < 0.9f }
+                        withDiscovery(forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }, extra, seed)
+                    }
                     "today" -> regular.filter { Feed.isRecent(it, 24) }
                     "unwatched" -> regular.filter { app.library.progressRatio(it.id) < 0.05f }
                     "live" -> regular.filter { it.isLive }

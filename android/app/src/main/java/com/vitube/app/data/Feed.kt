@@ -64,3 +64,41 @@ object SubscriptionHydrator {
         }
     }
 }
+
+/**
+ * Videos from outside your subscriptions for the Home mix: the "related" lists of a few
+ * random videos you watched (or from your feed), so they match your taste. Computed on the
+ * phone from public pages only — nothing is personalised on YouTube's side.
+ */
+object Discover {
+    private val _items = MutableStateFlow<List<Video>>(emptyList())
+    val items: StateFlow<List<Video>> = _items
+    private var loadedAt = 0L
+    private val lock = Mutex()
+
+    suspend fun load(history: List<Video>, feed: List<Video>, force: Boolean = false) = lock.withLock {
+        if (!force && _items.value.isNotEmpty() && System.currentTimeMillis() - loadedAt < 30 * 60_000) return@withLock
+        val seeds = (history.take(30).shuffled().take(3) + feed.filterNot { it.isShort }.take(60).shuffled().take(3))
+            .distinctBy { it.id }.take(5)
+        if (seeds.isEmpty()) return@withLock
+        val seedIds = seeds.map { it.id }.toSet()
+        val found = java.util.Collections.synchronizedList(mutableListOf<Video>())
+        val sem = kotlinx.coroutines.sync.Semaphore(3)
+        kotlinx.coroutines.coroutineScope {
+            seeds.forEach { seed ->
+                launch {
+                    sem.withPermit {
+                        runCatching { YouTube.related(YouTube.stream(seed.id)) }.getOrNull()
+                            ?.filterIsInstance<Item.V>()?.map { it.video }
+                            ?.filter { !it.isShort && !it.isLive && it.id !in seedIds }
+                            ?.let { found.addAll(it) }
+                    }
+                }
+            }
+        }
+        if (found.isNotEmpty()) {
+            _items.value = found.distinctBy { it.id }.shuffled()
+            loadedAt = System.currentTimeMillis()
+        }
+    }
+}
