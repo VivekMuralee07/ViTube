@@ -228,7 +228,7 @@ object PlayerManager {
             .clearVideoSizeConstraints()
             .setForceHighestSupportedBitrate(forceHighest)
             .setPreferredAudioLanguage(null)
-            .setPreferredTextLanguage(if (s.captions) s.language else null)
+            .setPreferredTextLanguage("en")
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captions)
             .build()
     }
@@ -256,7 +256,7 @@ object PlayerManager {
         app.settings.update { it.copy(captions = on) }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on)
-            .setPreferredTextLanguage(if (on) app.settings.value.language else null)
+            .setPreferredTextLanguage("en")
             .build()
     }
 
@@ -287,9 +287,11 @@ object PlayerManager {
         DashBuilder.pickVideo(info, codec, target)?.let { v ->
             DashBuilder.pickAudio(info)?.let { a ->
                 val f = ProgressiveMediaSource.Factory(ds)
+                val subtitles = DashBuilder.captions(info).map { c -> subtitleSource(ds, c) }
                 return MergingMediaSource(
                     f.createMediaSource(item.setUri(v.content).build()),
                     f.createMediaSource(MediaItem.fromUri(a.content)),
+                    *subtitles.toTypedArray(),
                 )
             }
         }
@@ -302,6 +304,20 @@ object PlayerManager {
         // Last resort: a muxed (video+audio) progressive stream, usually 360p.
         val muxed = info.videoStreams.filter { it.isUrl }.maxByOrNull { it.height } ?: return null
         return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(muxed.content).build())
+    }
+
+    /** A side-loaded WebVTT track, parsed into cues while loading (as Media3's own factory does). */
+    private fun subtitleSource(ds: androidx.media3.datasource.DataSource.Factory, c: DashBuilder.Caption): MediaSource {
+        val format = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(MimeTypes.TEXT_VTT)
+            .setLanguage(c.lang)
+            .setLabel(c.label)
+            .build()
+        val parsers = androidx.media3.extractor.text.DefaultSubtitleParserFactory()
+        val extractors = androidx.media3.extractor.ExtractorsFactory {
+            arrayOf(androidx.media3.extractor.text.SubtitleExtractor(parsers.create(format), format))
+        }
+        return ProgressiveMediaSource.Factory(ds, extractors).createMediaSource(MediaItem.fromUri(c.url))
     }
 
     // ───────── SponsorBlock, progress, history ─────────

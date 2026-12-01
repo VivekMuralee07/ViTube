@@ -82,7 +82,8 @@ object YouTube {
             views = viewCount,
             uploaded = textualUploadDate,
             uploadedAt = uploadDate?.instant?.toEpochMilli(),
-            isShort = isShortFormContent,
+            // The subscription (RSS) feed only marks Shorts by their /shorts/ link.
+            isShort = isShortFormContent || url.contains("/shorts/"),
             isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
         )
     }
