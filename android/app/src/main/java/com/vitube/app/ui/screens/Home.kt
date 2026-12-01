@@ -191,7 +191,6 @@ fun HomeScreen() {
                         item { FilterChip(selected = false, onClick = { nav.go("explore") }, label = { Text("More") }, shape = RoundedCornerShape(10.dp)) }
                         item { RegionChip() }
                     }
-                    }
                 }
                 val all = filter((feed ?: emptyList()).map { Item.V(it) }).map { (it as Item.V).video }
                 // Home shows landscape videos only: no Shorts or other vertical videos.
