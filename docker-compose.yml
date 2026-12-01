@@ -1,0 +1,15 @@
+services:
+  vitube:
+    build: .
+    container_name: vitube
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - vitube-data:/data
+
+volumes:
+  vitube-data:

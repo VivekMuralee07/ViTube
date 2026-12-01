@@ -1,0 +1,29 @@
+{
+  "name": "vitube",
+  "version": "1.0.0",
+  "description": "ViTube – a private, ad-free YouTube client with subscription import",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "mock": "VITUBE_MOCK=1 node server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VivekMuralee07/ViTube.git"
+  },
+  "bugs": {
+    "url": "https://github.com/VivekMuralee07/ViTube/issues"
+  },
+  "homepage": "https://github.com/VivekMuralee07/ViTube#readme",
+  "dependencies": {
+    "shaka-player": "^4.16.58",
+    "youtubei.js": "^18.3.0"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
