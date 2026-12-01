@@ -108,6 +108,10 @@ class Library(context: Context) {
     }
     fun removeHistory(id: String) = edit { d -> d.copy(history = d.history.filterNot { it.video.id == id }, progress = d.progress - id) }
     fun clearHistory() = edit { it.copy(history = emptyList(), progress = emptyMap()) }
+    /** Forget resume positions of unfinished videos (empties "Continue watching", keeps history). */
+    fun clearContinueWatching() = edit { d ->
+        d.copy(progress = d.progress.filterValues { p -> p.durationMs > 0 && p.positionMs >= p.durationMs * 0.92 })
+    }
     fun setProgress(id: String, pos: Long, dur: Long) = edit { d ->
         val p = d.progress + (id to Progress(pos, dur, System.currentTimeMillis()))
         d.copy(progress = if (p.size > 4000) p.entries.sortedByDescending { it.value.at }.take(3000).associate { it.toPair() } else p)
