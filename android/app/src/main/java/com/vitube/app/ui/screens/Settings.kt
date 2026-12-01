@@ -57,6 +57,7 @@ import com.vitube.app.data.ThemeMode
 import com.vitube.app.player.PlayerManager
 import com.vitube.app.ui.LocalNav
 import com.vitube.app.ui.LocalSnackbar
+import kotlinx.coroutines.launch
 
 private val app get() = ViTubeApp.instance
 
@@ -154,6 +155,27 @@ fun SettingsScreen() {
             item { Entry(Icons.Default.Check, "Clear search history") { app.library.clearSearchHistory(); snackbar("Search history cleared") } }
             item { Entry(Icons.Default.Check, "Import, export & backup") { nav.go("import") } }
             item { Entry(Icons.Default.Check, "Reset all settings") { confirmReset = true } }
+
+            item { Header("Updates") }
+            item {
+                val updater = app.updater
+                val st by updater.state.collectAsStateWithLifecycle()
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                ListItem(
+                    headlineContent = { Text("Check for updates") },
+                    supportingContent = {
+                        Text(
+                            when (st) {
+                                is com.vitube.app.data.Updater.State.Checking -> "Checking…"
+                                is com.vitube.app.data.Updater.State.Downloading -> "Downloading update…"
+                                else -> "Installed: ${updater.currentVersion}"
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable { updater.manual = true; scope.launch { updater.check() } },
+                )
+            }
+            item { Toggle("Check for updates automatically", "When the app starts", s.autoUpdateCheck) { v -> set { it.copy(autoUpdateCheck = v) } } }
 
             item { Header("About") }
             item {

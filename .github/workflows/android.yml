@@ -61,6 +61,15 @@ jobs:
           name: ViTube-${{ env.VERSION_NAME }}
           path: android/dist/*.apk
 
+      - name: Remove older APKs from the "latest" release (main branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/releases/tags/android-latest" --jq '.assets[].id' 2>/dev/null); do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$id"
+          done
+
       - name: Publish "latest" pre-release (main branch)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -72,6 +81,7 @@ jobs:
           body: |
             Latest automatic build from `main` (version ${{ env.VERSION_NAME }}).
             Download the APK below and open it on your Android phone to install.
+            Already installed? ViTube offers this update itself (Settings → Updates).
           files: android/dist/*.apk
 
       - name: Publish release (android-v* tag)
