@@ -52,7 +52,7 @@ class ImporterTest {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z ->
             fun put(name: String, text: String) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
-            put("Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\n$id1,x,A\n")
+            put("Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\n$id1,http://www.youtube.com/channel/$id1,A\n")
             put("Takeout/YouTube and YouTube Music/channels/channel.csv", "Channel ID\n$id2\n")
             put("Takeout/YouTube and YouTube Music/playlists/Watch later-videos.csv", "Video ID,Playlist Video Creation Timestamp\ndQw4w9WgXcQ,2024-01-01T00:00:00+00:00\n")
             put("Takeout/YouTube and YouTube Music/history/watch-history.json", """[{"title":"Watched X","titleUrl":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","time":"2024-01-01T00:00:00Z"}]""")
@@ -67,5 +67,26 @@ class ImporterTest {
         val r = Importer.parseText("b.json", """{"app":"ViTube","subscriptions":[{"id":"$id1","name":"A"}]}""")
         assertNotNull(r.backup)
         assertEquals(1, r.subscriptions.size)
+    }
+
+    @Test fun takeoutZipInAnotherLanguage() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            fun put(name: String, text: String) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+            put("Takeout/YouTube y YouTube Music/suscripciones/suscripciones.csv", "ID del canal,URL del canal,Título del canal\n$id1,http://www.youtube.com/channel/$id1,Canal A\n")
+            put("Takeout/YouTube y YouTube Music/canal/canal.csv", "ID del canal,Título del canal (original),Visibilidad del canal,Otra\n$id2,Mi canal,Público,x\n")
+            put("Takeout/YouTube y YouTube Music/listas de reproducción/Ver más tarde-vídeos.csv", "ID del vídeo,Marca de tiempo\ndQw4w9WgXcQ,2024-01-01T00:00:00+00:00\n")
+            put("Takeout/YouTube y YouTube Music/listas de reproducción/Videos que me gustan-vídeos.csv", "ID del vídeo,Marca de tiempo\n9bZkp7q19f0,2024-01-01T00:00:00+00:00\n")
+            put("Takeout/YouTube y YouTube Music/listas de reproducción/Viaje-vídeos.csv", "ID del vídeo,Marca de tiempo\nkJQP7kiw5Fk,2024-01-01T00:00:00+00:00\n")
+            put("Takeout/YouTube y YouTube Music/biblioteca de música/canciones.csv", "Video ID,Song Title,Album Title,Artist Name 1\nOPf0YbXqDm0,Uptown Funk,Uptown,Mark Ronson\n")
+            put("Takeout/YouTube y YouTube Music/metadatos de vídeos/vídeos.csv", "ID del vídeo,Duración,Idioma,Categoría,Título\nabcdefghijk,1000,es,22,Mi vídeo\n")
+        }
+        val r = Importer.parse("takeout-es.zip", out.toByteArray())
+        assertEquals("only the real subscriptions file counts", listOf(id1), r.subscriptions.map { it.id })
+        assertEquals(listOf("dQw4w9WgXcQ"), r.watchLater)
+        assertEquals(listOf("9bZkp7q19f0"), r.liked)
+        val names = r.playlists.map { it.title }.sorted()
+        assertEquals(listOf("Viaje", "YouTube Music library"), names)
+        assertEquals("Uptown Funk", r.playlists.first { it.title == "YouTube Music library" }.videos.single().title)
     }
 }

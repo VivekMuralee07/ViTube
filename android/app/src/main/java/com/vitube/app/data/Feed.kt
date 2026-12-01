@@ -71,6 +71,7 @@ object SubscriptionHydrator {
  * phone from public pages only — nothing is personalised on YouTube's side.
  */
 object Discover {
+    fun invalidate() { loadedAt = 0; _items.value = emptyList() }
     private val _items = MutableStateFlow<List<Video>>(emptyList())
     val items: StateFlow<List<Video>> = _items
     private var loadedAt = 0L

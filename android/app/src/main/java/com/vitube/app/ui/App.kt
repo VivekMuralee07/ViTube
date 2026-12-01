@@ -120,7 +120,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val TABS = listOf(
     Tab("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
     Tab("shorts", "Shorts", Icons.Outlined.Bolt, Icons.Filled.Bolt),
-    Tab("subscriptions", "Subscriptions", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
+    Tab("subscriptions", "Subscription", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
     Tab("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     Tab("library", "Library", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
 )
@@ -171,7 +171,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                                     }
                                 },
                                 icon = { Icon(if (sel) t.selected else t.icon, null) },
-                                label = { Text(t.label) },
+                                label = { Text(t.label, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
                             )
                         }
                     }
@@ -185,6 +185,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("library") { LibraryScreen() }
                 composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
                 composable("music") { com.vitube.app.ui.screens.MusicScreen() }
+                composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
                 composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
                 composable("watch") { WatchScreen() }
                 composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }

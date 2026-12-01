@@ -93,6 +93,83 @@ object PlayerManager {
     private val skipped = mutableSetOf<String>()
     private var recordedHistory = false
     var sleepAtEnd = false
+        private set
+
+    // ───────── sleep timer ─────────
+    private var sleepDeadline: Long? = null      // SystemClock.elapsedRealtime() deadline
+    private var sleepChapterEndMs: Long? = null  // stop when playback reaches this position
+    private var remindedDay = -1
+    private val _sleepLabel = MutableStateFlow<String?>(null)
+    /** Human-readable sleep timer state for the UI (null = off). */
+    val sleepLabel: StateFlow<String?> = _sleepLabel
+
+    fun sleepIn(minutes: Int) {
+        cancelSleep()
+        sleepDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+        _sleepLabel.value = "$minutes min"
+        _messages.tryEmit("Sleep timer: $minutes minutes")
+        startTicker()
+    }
+
+    fun sleepAtChapterEnd(): Boolean {
+        val cur = _now.value ?: return false
+        val pos = player.currentPosition
+        val next = cur.chapters.map { it.startSec * 1000L }.filter { it > pos + 1000 }.minOrNull() ?: return false
+        cancelSleep()
+        sleepChapterEndMs = next
+        _sleepLabel.value = "End of chapter"
+        _messages.tryEmit("Will stop at the end of this chapter")
+        return true
+    }
+
+    fun sleepAtVideoEnd() {
+        cancelSleep()
+        sleepAtEnd = true
+        _sleepLabel.value = "End of video"
+        _messages.tryEmit("Will stop at the end of this video")
+    }
+
+    fun cancelSleep() {
+        sleepDeadline = null
+        sleepChapterEndMs = null
+        sleepAtEnd = false
+        _sleepLabel.value = null
+        if (::player.isInitialized) player.volume = 1f
+    }
+
+    private fun checkSleep() {
+        val fade = app.settings.value.sleepFade
+        sleepDeadline?.let { deadline ->
+            val left = deadline - android.os.SystemClock.elapsedRealtime()
+            if (left <= 0) stopForSleep() else if (fade && left < 10_000) player.volume = left / 10_000f
+        }
+        sleepChapterEndMs?.let { end ->
+            val left = end - player.currentPosition
+            if (left <= 300) stopForSleep() else if (fade && left < 5_000) player.volume = left / 5_000f
+        }
+        if (sleepAtEnd && fade && player.duration > 0) {
+            val left = player.duration - player.currentPosition
+            if (left in 1 until 5_000) player.volume = left / 5_000f
+        }
+        // Bedtime reminder (once a day, within 3 hours after the chosen time)
+        val bedtime = app.settings.value.bedtime
+        if (bedtime >= 0) {
+            val cal = java.util.Calendar.getInstance()
+            val minutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            val since = (minutes - bedtime + 1440) % 1440
+            val day = cal.get(java.util.Calendar.DAY_OF_YEAR)
+            if (since < 180 && remindedDay != day) {
+                remindedDay = day
+                _messages.tryEmit("It's past your bedtime (%02d:%02d) — set a sleep timer from the video's Sleep button".format(bedtime / 60, bedtime % 60))
+            }
+        }
+    }
+
+    private fun stopForSleep() {
+        player.pause()
+        cancelSleep()
+        _messages.tryEmit("Sleep timer: paused. Good night!")
+    }
     /** Quality picked by the user during this session (null = use the default from settings). */
     private var sessionQuality: Int? = null
 
@@ -162,6 +239,27 @@ object PlayerManager {
         val idx = queue.indexOfFirst { it.id == video.id }
         _now.value = NowPlaying(video, queue = queue, queueTitle = queueTitle, queueIndex = idx, asShort = asShort, audioOnly = audioOnly)
         load(video, startMs)
+    }
+
+    /** Plays a downloaded file — no network needed. */
+    fun playOffline(item: com.vitube.app.data.DownloadItem) {
+        val uri = item.uri ?: return
+        saveProgress()
+        loadJob?.cancel()
+        retries = 0
+        _now.value = NowPlaying(item.video, loading = false, audioOnly = item.audioOnly, sourceKind = "Downloaded file (${item.label})")
+        val media = MediaItem.Builder()
+            .setMediaId(item.video.id)
+            .setUri(Uri.parse(uri))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(item.video.title).setArtist(item.video.channelName).setArtworkUri(Uri.parse(item.video.thumb)).build())
+            .build()
+        val source = ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(appContext)).createMediaSource(media)
+        val p = app.library.data.progress[item.video.id]
+        val start = if (p != null && p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) p.positionMs else 0L
+        player.setMediaSource(source, start)
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.prepare()
+        player.play()
     }
 
     /** Keep playing the current Short as a normal video (Shorts tab → watch page). */
@@ -389,6 +487,7 @@ object PlayerManager {
             var n = 0
             while (isActive && player.isPlaying) {
                 checkSegments()
+                checkSleep()
                 if (++n % 20 == 0) saveProgress()
                 delay(250)
             }
@@ -427,8 +526,8 @@ object PlayerManager {
         val cur = _now.value ?: return
         if (!cur.video.isLive && player.duration > 0) app.library.setProgress(cur.video.id, player.duration, player.duration)
         if (sleepAtEnd) {
-            sleepAtEnd = false
-            _messages.tryEmit("Sleep timer: stopped")
+            cancelSleep()
+            _messages.tryEmit("Sleep timer: stopped. Good night!")
             return
         }
         if (app.settings.value.autoplay || cur.queue.isNotEmpty()) {

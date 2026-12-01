@@ -13,10 +13,11 @@ import org.schabi.newpipe.extractor.stream.VideoStream
  * offers. This gives ExoPlayer every quality (adaptive switching), every audio language
  * and the captions as a single source.
  */
+/** Quality of a stream = its short side (so vertical Shorts count as 1080p, not 1920p). */
+val VideoStream.shortSide get() = if (width > 0 && height > 0) minOf(width, height) else height
+
 object DashBuilder {
 
-    /** Quality of a stream = its short side (so vertical Shorts count as 1080p, not 1920p). */
-    val VideoStream.shortSide get() = if (width > 0 && height > 0) minOf(width, height) else height
 
     /** All video qualities offered for this video, highest first (e.g. 2160, 1440, 1080, 720 …). */
     fun qualities(info: StreamInfo): List<Int> =

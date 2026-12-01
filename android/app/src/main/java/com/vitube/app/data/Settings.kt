@@ -52,6 +52,10 @@ data class AppSettings(
     val hqThumbnails: Boolean = true,
     val autoUpdateCheck: Boolean = true,
     val skippedUpdate: Int = 0,
+    val downloadFolder: String = "",
+    val sleepFade: Boolean = true,
+    /** Bedtime reminder as minutes after midnight, or -1 for off. */
+    val bedtime: Int = -1,
     val codec: Codec = Codec.AUTO,
     val speed: Float = 1f,
     val resume: Boolean = true,
@@ -83,6 +87,9 @@ class SettingsStore(private val context: Context) {
         val hqThumbs = booleanPreferencesKey("hqThumbs")
         val autoUpdate = booleanPreferencesKey("autoUpdate")
         val skippedUpdate = intPreferencesKey("skippedUpdate")
+        val downloadFolder = stringPreferencesKey("downloadFolder")
+        val sleepFade = booleanPreferencesKey("sleepFade")
+        val bedtime = intPreferencesKey("bedtime")
         val codec = stringPreferencesKey("codec")
         val speed = floatPreferencesKey("speed")
         val resume = booleanPreferencesKey("resume")
@@ -115,6 +122,9 @@ class SettingsStore(private val context: Context) {
             hqThumbnails = this[K.hqThumbs] ?: d.hqThumbnails,
             autoUpdateCheck = this[K.autoUpdate] ?: d.autoUpdateCheck,
             skippedUpdate = this[K.skippedUpdate] ?: d.skippedUpdate,
+            downloadFolder = this[K.downloadFolder] ?: d.downloadFolder,
+            sleepFade = this[K.sleepFade] ?: d.sleepFade,
+            bedtime = this[K.bedtime] ?: d.bedtime,
             codec = this[K.codec]?.let { runCatching { Codec.valueOf(it) }.getOrNull() } ?: d.codec,
             speed = this[K.speed] ?: d.speed,
             resume = this[K.resume] ?: d.resume,
@@ -152,6 +162,9 @@ class SettingsStore(private val context: Context) {
                 p[K.hqThumbs] = s.hqThumbnails
                 p[K.autoUpdate] = s.autoUpdateCheck
                 p[K.skippedUpdate] = s.skippedUpdate
+                p[K.downloadFolder] = s.downloadFolder
+                p[K.sleepFade] = s.sleepFade
+                p[K.bedtime] = s.bedtime
                 p[K.codec] = s.codec.name
                 p[K.speed] = s.speed
                 p[K.resume] = s.resume

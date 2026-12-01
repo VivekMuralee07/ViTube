@@ -71,6 +71,7 @@ fun ChannelsScreen() {
                         Text(ch.name.ifBlank { "Loading name…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (ch.addedAt > 0) Text("Added ${com.vitube.app.ui.components.Fmt.date(ch.addedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    com.vitube.app.ui.components.BellButton(ch.id, ch.name)
                     FilledTonalButton(onClick = {
                         app.library.unsubscribe(ch.id)
                         snackbar("Unsubscribed from ${ch.name}")

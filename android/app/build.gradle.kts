@@ -93,6 +93,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
+    implementation(libs.work.runtime)
+    implementation(libs.documentfile)
 
     coreLibraryDesugaring(libs.desugar)
 

@@ -44,6 +44,8 @@ data class Channel(
     val subscribers: Long = -1,
     val handle: String? = null,
     val addedAt: Long = 0,
+    /** Bell: notify about new uploads. */
+    val notify: Boolean = false,
 ) {
     val url get() = "https://www.youtube.com/channel/$id"
 }

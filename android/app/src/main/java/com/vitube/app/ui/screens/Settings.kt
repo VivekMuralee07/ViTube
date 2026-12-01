@@ -123,6 +123,11 @@ fun SettingsScreen() {
             item { Toggle("Resume where you left off", null, s.resume) { v -> set { it.copy(resume = v) } } }
             item { Toggle("Background play", "Keep playing with the screen off or in another app", s.backgroundPlay) { v -> set { it.copy(backgroundPlay = v) } } }
             item { Toggle("Captions by default", null, s.captions) { v -> PlayerManager.setCaptions(v) } }
+            item { Toggle("Sleep timer fades out", "Lowers the volume gently before pausing", s.sleepFade) { v -> set { it.copy(sleepFade = v) } } }
+            item {
+                val times = listOf(-1 to "Off") + listOf(20 * 60, 21 * 60, 21 * 60 + 30, 22 * 60, 22 * 60 + 30, 23 * 60, 23 * 60 + 30, 0, 30, 60).map { m -> m to "%02d:%02d".format(m / 60, m % 60) }
+                Choice("Bedtime reminder", times, s.bedtime) { v -> set { it.copy(bedtime = v) } }
+            }
 
             item { Header("SponsorBlock & dislikes") }
             item { Toggle("SponsorBlock", "Skip sponsor reads and other segments (community data)", s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } } }

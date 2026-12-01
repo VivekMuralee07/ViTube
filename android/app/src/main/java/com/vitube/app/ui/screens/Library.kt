@@ -14,6 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ThumbUp
@@ -58,6 +62,7 @@ fun LibraryScreen() {
     Column(Modifier.fillMaxSize()) {
         TopBar("Library")
         LazyColumn(Modifier.fillMaxSize()) {
+            item { ProfileBar() }
             item {
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -79,6 +84,10 @@ fun LibraryScreen() {
                 VideoShelf("History", lib.history.map { it.video }.take(15), onMore = { nav.go("history") }, itemWidth = 150.dp, actionLabel = "Clear", onAction = { confirmClear = "history" })
             }
             item { Entry(Icons.Default.History, "History", "${lib.history.size} videos") { nav.go("history") } }
+            item {
+                val dls by com.vitube.app.data.Downloads.items.collectAsStateWithLifecycle()
+                Entry(Icons.Default.Download, "Downloads", "${dls.count { it.status == "done" }} saved for offline") { nav.go("downloads") }
+            }
             item { Entry(Icons.Default.WatchLater, "Watch later", "${lib.watchLater.size} videos") { nav.playlist("WL") } }
             item { Entry(Icons.Default.ThumbUp, "Liked videos", "${lib.liked.size} videos") { nav.playlist("LL") } }
             item { Entry(Icons.Default.ManageAccounts, "Subscriptions", "${lib.subscriptions.size} channels") { nav.go("channels") } }
@@ -147,4 +156,71 @@ fun Entry(icon: ImageVector, title: String, subtitle: String? = null, onClick: (
         leadingContent = { Icon(icon, null) },
         modifier = Modifier.clickable(onClick = onClick),
     )
+}
+
+/** Taste profiles: switch, add, rename or delete. Each keeps its own history and recommendations. */
+@Composable
+private fun ProfileBar() {
+    val lib by app.library.state.collectAsStateWithLifecycle()
+    val snackbar = com.vitube.app.ui.LocalSnackbar.current
+    var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<String?>(null) } // "new" or a profile id to rename
+    var confirmDelete by remember { mutableStateOf(false) }
+    val current = lib.profiles.firstOrNull { it.id == lib.activeProfile }
+    fun switched() { com.vitube.app.data.Discover.invalidate() }
+
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        com.vitube.app.ui.components.Avatar(null, current?.name ?: "Me", 40.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(current?.name ?: "Me", style = MaterialTheme.typography.titleMedium)
+            Text("Taste profile · own history & recommendations", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.foundation.layout.Box {
+            TextButton(onClick = { menu = true }) { Text("Switch") }
+            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                lib.profiles.forEach { p ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(p.name) },
+                        leadingIcon = { if (p.id == lib.activeProfile) Icon(Icons.Default.Check, null) },
+                        onClick = { menu = false; app.library.switchProfile(p.id); switched(); snackbar("Switched to ${p.name}") },
+                    )
+                }
+                androidx.compose.material3.HorizontalDivider()
+                androidx.compose.material3.DropdownMenuItem(text = { Text("New profile…") }, leadingIcon = { Icon(Icons.Default.Add, null) }, onClick = { menu = false; naming = "new" })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Rename “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; naming = lib.activeProfile })
+                if (lib.activeProfile != "default") {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; confirmDelete = true })
+                }
+            }
+        }
+    }
+    naming?.let { target ->
+        var name by remember(target) { mutableStateOf(if (target == "new") "" else current?.name.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { naming = null },
+            title = { Text(if (target == "new") "New taste profile" else "Rename profile") },
+            text = {
+                Column {
+                    if (target == "new") Text("A fresh profile starts with an empty history, so Home recommendations and Discover start over. Subscriptions and playlists are shared.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+                    OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("e.g. Music, Kids, Study") })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (target == "new") { app.library.createProfile(name.trim()); switched(); snackbar("Profile created") } else app.library.renameProfile(target, name.trim())
+                    naming = null
+                }) { Text(if (target == "new") "Create" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete “${current?.name}”?") },
+            text = { Text("Its history and resume positions are deleted. Subscriptions and playlists are kept.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; app.library.deleteProfile(lib.activeProfile); switched() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
 }
