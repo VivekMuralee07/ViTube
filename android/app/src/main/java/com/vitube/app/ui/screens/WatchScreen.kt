@@ -98,8 +98,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.C
-import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -289,7 +287,7 @@ private fun WatchDetails() {
                 item { Chip(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { playlistDialog = true } }
                 item { Chip(Icons.Default.Share, "Share") { shareVideo(context, v, PlayerManager.player.currentPosition / 1000) } }
                 item { Chip(if (settings.captions) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaption, "Captions", selected = settings.captions) { PlayerManager.setCaptions(!settings.captions) } }
-                item { Chip(Icons.Default.HighQuality, "Quality") { qualityDialog = true } }
+                item { Chip(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto") { qualityDialog = true } }
                 item { SleepTimerChip() }
                 item {
                     var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
@@ -433,38 +431,49 @@ private fun SleepTimerChip() {
 
 @Composable
 private fun QualityDialog(onDismiss: () -> Unit) {
-    val player = PlayerManager.player
-    val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-    val options = groups.flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }.map { i -> Triple(g, i, g.getTrackFormat(i)) } }
-        .sortedByDescending { it.third.height }
-        .distinctBy { it.third.height }
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
+    val qualities = now?.qualities.orEmpty()
+    val current = now?.quality ?: 0
+    // Actual resolution being played right now (useful in Auto mode).
+    val playing = PlayerManager.player.videoFormat?.let { minOf(it.width, it.height).takeIf { q -> q > 0 } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Video quality") },
         text = {
             Column {
-                TextButton(onClick = {
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
-                    PlayerManager.applyTrackPreferences()
-                    onDismiss()
-                }) { Text("Auto (adapts to your connection)") }
-                options.forEach { (g, i, f) ->
-                    TextButton(onClick = {
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
-                            .build()
-                        onDismiss()
-                    }) {
-                        val sel = g.isTrackSelected(i)
-                        Text("${minOf(f.height, f.width)}p" + (if (f.frameRate > 48) " ${f.frameRate.toInt()}fps" else "") + (f.codecs?.let { "  ·  ${it.substringBefore('.')}" } ?: "") + if (sel) "  ✓" else "")
-                    }
+                QualityOption("Auto" + (if (current == 0 && playing != null) "  ·  playing ${playing}p" else ""), "Adapts to your connection", current == 0) {
+                    PlayerManager.setQuality(0); onDismiss()
                 }
-                if (options.isEmpty()) Text("Qualities appear once the video starts.")
+                qualities.forEach { q ->
+                    QualityOption("${q}p" + qualityTag(q), null, current == q) { PlayerManager.setQuality(q); onDismiss() }
+                }
+                if (qualities.isEmpty()) Text("Qualities appear once the video has loaded.")
+                Text(
+                    "The default can be changed in Settings → Playback.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
+}
+
+private fun qualityTag(q: Int) = when {
+    q >= 2160 -> "  4K"
+    q >= 1440 -> "  QHD"
+    q >= 720 -> "  HD"
+    else -> ""
+}
+
+@Composable
+private fun QualityOption(label: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

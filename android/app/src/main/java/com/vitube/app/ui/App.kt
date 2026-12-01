@@ -216,7 +216,7 @@ private fun MiniPlayer(onExpand: () -> Unit) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp), drawStopIndicator = {}, gapSize = 0.dp)
                 Row(Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.height(56.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                        AsyncImage(v.thumb, null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        com.vitube.app.ui.components.VideoThumbImage(v, Modifier.fillMaxSize())
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -19,6 +19,21 @@ data class Video(
 ) {
     val url get() = "https://www.youtube.com/watch?v=$id"
     val thumb get() = thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+
+    /**
+     * Thumbnail URLs to try, best first. YouTube's largest is maxresdefault (1280×720), which
+     * not every video has, so we fall back to hq720 (1280×720, newer videos), then whatever
+     * YouTube gave us, then hqdefault (480×360, always exists).
+     */
+    fun thumbCandidates(highRes: Boolean): List<String> {
+        val base = "https://i.ytimg.com/vi/$id"
+        if (isShort && thumbnail != null) return listOf(thumbnail, "$base/hqdefault.jpg").distinct()
+        return buildList {
+            if (highRes) { add("$base/maxresdefault.jpg"); add("$base/hq720.jpg") }
+            thumbnail?.let { add(it) }
+            add("$base/hqdefault.jpg")
+        }.distinct()
+    }
 }
 
 @Serializable

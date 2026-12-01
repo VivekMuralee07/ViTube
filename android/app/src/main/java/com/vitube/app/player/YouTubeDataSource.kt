@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import com.vitube.app.data.NetworkDownloader
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,7 +30,8 @@ object YouTubeDataSource {
             .setKeepPostFor302Redirects(true)
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(30_000)
-        return ResolvingDataSource.Factory(http) { spec -> resolve(spec) }
+        val resolving = ResolvingDataSource.Factory(http) { spec -> resolve(spec) }
+        return DataSource.Factory { ChunkedDataSource(resolving.createDataSource()) }
     }
 
     private fun resolve(spec: DataSpec): DataSpec {
@@ -61,5 +63,74 @@ object YouTubeDataSource {
             .setHttpBody(POST_BODY)
             .setHttpRequestHeaders(headers)
             .build()
+    }
+}
+
+/**
+ * Splits long reads of a YouTube media file into ranged requests of at most [CHUNK] bytes.
+ * Open-ended downloads get throttled by YouTube; ranged ones don't. The total size comes from
+ * the `clen` parameter present in every stream URL.
+ */
+@OptIn(UnstableApi::class)
+class ChunkedDataSource(private val upstream: DataSource) : DataSource {
+    private var spec: DataSpec? = null
+    private var position = 0L
+    private var end = 0L
+    private var chunkOpen = false
+    private var passthrough = false
+
+    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val total = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()
+        val isMedia = dataSpec.uri.path?.startsWith("/videoplayback") == true
+        val length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else total?.minus(dataSpec.position)
+        if (!isMedia || length == null || length <= CHUNK) {
+            passthrough = true
+            return upstream.open(dataSpec)
+        }
+        passthrough = false
+        spec = dataSpec
+        position = dataSpec.position
+        end = dataSpec.position + length
+        openChunk()
+        return length
+    }
+
+    private fun openChunk() {
+        val s = spec ?: return
+        upstream.open(s.buildUpon().setPosition(position).setLength(minOf(CHUNK, end - position)).build())
+        chunkOpen = true
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (passthrough) return upstream.read(buffer, offset, length)
+        if (position >= end) return C.RESULT_END_OF_INPUT
+        var n = upstream.read(buffer, offset, length)
+        if (n == C.RESULT_END_OF_INPUT) {
+            upstream.close()
+            chunkOpen = false
+            if (position >= end) return C.RESULT_END_OF_INPUT
+            openChunk()
+            n = upstream.read(buffer, offset, length)
+            if (n == C.RESULT_END_OF_INPUT) return n
+        }
+        position += n
+        return n
+    }
+
+    override fun getUri(): Uri? = upstream.uri ?: spec?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() {
+        if (passthrough || chunkOpen) upstream.close()
+        chunkOpen = false
+        passthrough = false
+        spec = null
+    }
+
+    companion object {
+        const val CHUNK = 5L * 1024 * 1024
     }
 }
