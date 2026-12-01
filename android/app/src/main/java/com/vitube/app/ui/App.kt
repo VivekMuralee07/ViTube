@@ -1,0 +1,234 @@
+package com.vitube.app.ui
+
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Subscriptions
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import coil3.compose.AsyncImage
+import com.vitube.app.data.Video
+import com.vitube.app.data.YouTube
+import com.vitube.app.player.PlayerManager
+import com.vitube.app.ui.screens.ChannelScreen
+import com.vitube.app.ui.screens.ChannelsScreen
+import com.vitube.app.ui.screens.ExploreScreen
+import com.vitube.app.ui.screens.HistoryScreen
+import com.vitube.app.ui.screens.HomeScreen
+import com.vitube.app.ui.screens.ImportScreen
+import com.vitube.app.ui.screens.LibraryScreen
+import com.vitube.app.ui.screens.LocalPlaylistScreen
+import com.vitube.app.ui.screens.PlaylistScreen
+import com.vitube.app.ui.screens.SearchScreen
+import com.vitube.app.ui.screens.SettingsScreen
+import com.vitube.app.ui.screens.SubscriptionsScreen
+import com.vitube.app.ui.screens.WatchScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+
+/** Navigation actions available to every screen. */
+class Nav(private val nav: NavHostController) {
+    fun play(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null) {
+        PlayerManager.play(video, queue, queueTitle)
+        watch()
+    }
+    fun watch() {
+        if (nav.currentDestination?.route != "watch") nav.navigate("watch") { launchSingleTop = true }
+    }
+    fun channel(id: String) = nav.navigate("channel/${Uri.encode(id)}")
+    fun playlist(id: String) = nav.navigate(if (id.startsWith("local-") || id == "WL" || id == "LL") "local/$id" else "playlist/$id")
+    fun search(q: String = "") = nav.navigate("search?q=${Uri.encode(q)}")
+    fun go(route: String) = nav.navigate(route)
+    fun back() = nav.popBackStack()
+}
+
+val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
+val LocalSnackbar = staticCompositionLocalOf<(String) -> Unit> { {} }
+val LocalPip = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Links opened from other apps (VIEW / SEND intents). */
+val deepLinks = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector, val selected: ImageVector)
+
+private val TABS = listOf(
+    Tab("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+    Tab("subscriptions", "Subscriptions", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
+    Tab("explore", "Explore", Icons.Outlined.Explore, Icons.Filled.Explore),
+    Tab("library", "Library", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
+)
+
+@Composable
+fun ViTubeAppUi(inPip: Boolean) {
+    val navController = rememberNavController()
+    val nav = remember(navController) { Nav(navController) }
+    val snackbarHost = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val showSnack: (String) -> Unit = { msg -> scope.launch { snackbarHost.currentSnackbarData?.dismiss(); snackbarHost.showSnackbar(msg) } }
+    val backStack by navController.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val onWatch = route == "watch"
+
+    LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
+    LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
+    val libState by com.vitube.app.ViTubeApp.instance.library.state.collectAsStateWithLifecycle()
+    val subsCount = libState.subscriptions.size
+    LaunchedEffect(subsCount) { delay(1500); com.vitube.app.data.SubscriptionHydrator.run(com.vitube.app.ViTubeApp.instance.library) }
+
+    CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHost) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (!onWatch && !inPip) Column {
+                    MiniPlayer(onExpand = { nav.watch() })
+                    NavigationBar {
+                        TABS.forEach { t ->
+                            val sel = route == t.route
+                            NavigationBarItem(
+                                selected = sel,
+                                onClick = {
+                                    navController.navigate(t.route) {
+                                        popUpTo("home") { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(if (sel) t.selected else t.icon, null) },
+                                label = { Text(t.label) },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            NavHost(navController, startDestination = "home", modifier = Modifier.padding(padding)) {
+                composable("home") { HomeScreen() }
+                composable("subscriptions") { SubscriptionsScreen() }
+                composable("explore") { ExploreScreen() }
+                composable("library") { LibraryScreen() }
+                composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
+                composable("watch") { WatchScreen() }
+                composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }
+                composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) }
+                composable("local/{id}") { LocalPlaylistScreen(it.arguments?.getString("id").orEmpty()) }
+                composable("history") { HistoryScreen() }
+                composable("channels") { ChannelsScreen() }
+                composable("settings") { SettingsScreen() }
+                composable("import") { ImportScreen() }
+            }
+        }
+    }
+}
+
+/** Opens youtube.com / youtu.be links (or plain text) inside ViTube. */
+fun openLink(text: String, nav: Nav) {
+    val url = Regex("""https?://\S+""").find(text)?.value ?: text
+    YouTube.videoId(url)?.takeIf { url.contains("youtu") }?.let { id ->
+        val t = Regex("""[?&](?:t|start)=(\d+)""").find(url)?.groupValues?.get(1)?.toLongOrNull()
+        PlayerManager.play(Video(id), startMs = t?.times(1000))
+        nav.watch()
+        return
+    }
+    if (url.contains("list=")) YouTube.playlistId(url)?.let { return nav.playlist(it) }
+    if (Regex("""youtube\.com/(channel/|@|c/|user/)""").containsMatchIn(url)) {
+        val id = YouTube.channelId(url) ?: url
+        return nav.channel(id)
+    }
+    if (text.isNotBlank()) nav.search(text)
+}
+
+@Composable
+private fun MiniPlayer(onExpand: () -> Unit) {
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
+    var playing by remember { mutableStateOf(PlayerManager.player.isPlaying) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val p = PlayerManager.player
+            playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
+            progress = if (p.duration > 0) p.currentPosition.toFloat() / p.duration else 0f
+            delay(500)
+        }
+    }
+    AnimatedVisibility(now != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+        val v = now?.video ?: return@AnimatedVisibility
+        Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column {
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp), drawStopIndicator = {}, gapSize = 0.dp)
+                Row(Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.height(56.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                        AsyncImage(v.thumb, null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(v.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    if ((now?.queue?.size ?: 0) > 1) Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { val p = PlayerManager.player; if (p.isPlaying) p.pause() else p.play() }) {
+                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play")
+                    }
+                    IconButton(onClick = { PlayerManager.stop() }) { Icon(Icons.Default.Close, "Close") }
+                }
+            }
+        }
+    }
+}

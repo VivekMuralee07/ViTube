@@ -31,6 +31,20 @@ stream and thumbnail, so your browser never loads anything from Google.
 
 ---
 
+## Android app
+
+A native Android app (Kotlin + Jetpack Compose) lives in [`android/`](android). It does **not** need the server: it talks to YouTube directly from your phone using [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
+
+**Install:** open the repository's **Releases** page on your phone, download `ViTube-x.y.z.apk` from the *ViTube for Android (latest build)* release, open it and allow "Install unknown apps" for your browser when asked. Every push to `main` that touches `android/` rebuilds it automatically (GitHub Actions → *Android APK*). Each workflow run also keeps the APK as a downloadable artifact.
+
+Features: subscription feed (with Today / Week / Unwatched / Live / Shorts filters), import from Google Takeout (.zip or .csv), NewPipe, FreeTube, Invidious, Piped, LibreTube, OPML or pasted @handles; export to all of them; System / Light / Dark theme with Material You colours, accent colours and a pure-black mode; ExoPlayer with every quality (adaptive), audio-track and caption selection, background play with notification and lock-screen controls, picture-in-picture, fullscreen, resume, autoplay and queues, sleep timer, loop; SponsorBlock auto-skip; dislike counts; comments and replies; chapters with tappable timestamps; channels, playlists, private local playlists, Watch later, Liked videos, searchable history; downloads (video or audio) via Android's download manager; open/share YouTube links straight into ViTube. No ads, no Google account, no tracking — the library is stored only on the phone.
+
+**Build it yourself:** `cd android && ./gradlew assembleDebug` (JDK 21, Android SDK). For a stable signing key across updates, add the repository secrets `VITUBE_KEYSTORE_BASE64`, `VITUBE_KEYSTORE_PASSWORD`, `VITUBE_KEY_ALIAS` and `VITUBE_KEY_PASSWORD`; without them CI signs with a throw-away debug key, so a new build may need the old one uninstalled first.
+
+The Android app is licensed under **GPL-3.0** (required by NewPipe Extractor) — see [`android/LICENSE`](android/LICENSE).
+
+---
+
 ## Quick start
 
 ### Docker (recommended)

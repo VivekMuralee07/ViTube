@@ -1,0 +1,53 @@
+package com.vitube.app
+
+import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.vitube.app.data.Community
+import com.vitube.app.data.Library
+import com.vitube.app.data.NetworkDownloader
+import com.vitube.app.data.SettingsStore
+import com.vitube.app.data.YouTube
+import com.vitube.app.player.PlayerManager
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+
+class ViTubeApp : Application(), SingletonImageLoader.Factory {
+    lateinit var library: Library
+        private set
+    lateinit var settings: SettingsStore
+        private set
+    lateinit var community: Community
+        private set
+    private val http by lazy { NetworkDownloader.createClient() }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        settings = SettingsStore(this)
+        library = Library(this)
+        community = Community(http)
+        val s = settings.value
+        NewPipe.init(NetworkDownloader(http), Localization(s.language, s.region), ContentCountry(s.region))
+        PlayerManager.init(this)
+    }
+
+    fun applyLocale() {
+        val s = settings.value
+        YouTube.setLocale(s.language, s.region)
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+        .crossfade(true)
+        .build()
+
+    companion object {
+        lateinit var instance: ViTubeApp
+            private set
+    }
+}

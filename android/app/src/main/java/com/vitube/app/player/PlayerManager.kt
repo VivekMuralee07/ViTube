@@ -1,0 +1,323 @@
+package com.vitube.app.player
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.vitube.app.ViTubeApp
+import com.vitube.app.data.Chapter
+import com.vitube.app.data.Item
+import com.vitube.app.data.SponsorSegment
+import com.vitube.app.data.Video
+import com.vitube.app.data.YouTube
+import com.vitube.app.data.YouTube.toVideo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import java.io.ByteArrayInputStream
+
+data class NowPlaying(
+    val video: Video,
+    val info: StreamInfo? = null,
+    val related: List<Item> = emptyList(),
+    val chapters: List<Chapter> = emptyList(),
+    val segments: List<SponsorSegment> = emptyList(),
+    val queue: List<Video> = emptyList(),
+    val queueTitle: String? = null,
+    val queueIndex: Int = -1,
+    val loading: Boolean = true,
+    val error: String? = null,
+)
+
+/** Single app-wide player (shared by the watch screen, mini player and the media notification). */
+@OptIn(UnstableApi::class)
+object PlayerManager {
+    private lateinit var appContext: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val app get() = appContext as ViTubeApp
+
+    private val _now = MutableStateFlow<NowPlaying?>(null)
+    val now: StateFlow<NowPlaying?> = _now
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages = _messages.asSharedFlow()
+
+    lateinit var player: ExoPlayer
+        private set
+
+    private var loadJob: Job? = null
+    private var tickJob: Job? = null
+    private val skipped = mutableSetOf<String>()
+    private var recordedHistory = false
+    var sleepAtEnd = false
+
+    fun init(context: Context) {
+        if (::player.isInitialized) return
+        appContext = context.applicationContext
+        player = ExoPlayer.Builder(appContext)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) onEnded()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    recordHistory()
+                    startTicker()
+                } else saveProgress()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val cur = _now.value ?: return
+                // Stream URLs expire after a few hours: refetch once, then report.
+                if (error.errorCode in listOf(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) && cur.info != null) {
+                    val pos = player.currentPosition
+                    _now.value = cur.copy(info = null)
+                    load(cur.video, pos, force = true)
+                } else {
+                    _now.value = cur.copy(error = error.localizedMessage ?: "Playback error", loading = false)
+                }
+            }
+        })
+    }
+
+    // ───────── public API ─────────
+    fun play(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, startMs: Long? = null) {
+        if (_now.value?.video?.id == video.id && _now.value?.error == null) {
+            startMs?.let { player.seekTo(it) }
+            player.play()
+            return
+        }
+        saveProgress()
+        val idx = queue.indexOfFirst { it.id == video.id }
+        _now.value = NowPlaying(video, queue = queue, queueTitle = queueTitle, queueIndex = idx)
+        load(video, startMs)
+    }
+
+    fun playQueue(list: List<Video>, index: Int, title: String?) {
+        if (list.isEmpty()) return
+        play(list[index.coerceIn(list.indices)], list, title)
+    }
+
+    fun next() {
+        val n = nextVideo() ?: return
+        val cur = _now.value
+        play(n, cur?.queue.orEmpty().ifEmpty { emptyList() }, cur?.queueTitle)
+    }
+
+    fun previous() {
+        if (player.currentPosition > 5000) return player.seekTo(0)
+        val cur = _now.value ?: return
+        if (cur.queueIndex > 0) play(cur.queue[cur.queueIndex - 1], cur.queue, cur.queueTitle)
+        else player.seekTo(0)
+    }
+
+    fun stop() {
+        saveProgress()
+        loadJob?.cancel()
+        player.stop()
+        player.clearMediaItems()
+        _now.value = null
+    }
+
+    fun reload() {
+        val cur = _now.value ?: return
+        load(cur.video, player.currentPosition.takeIf { it > 0 }, force = true)
+    }
+
+    fun nextVideo(): Video? {
+        val cur = _now.value ?: return null
+        if (cur.queue.isNotEmpty() && cur.queueIndex in cur.queue.indices) {
+            return cur.queue.getOrNull(cur.queueIndex + 1)
+        }
+        val recent = app.library.data.history.take(50).map { it.video.id }.toSet()
+        val candidates = cur.related.filterIsInstance<Item.V>().map { it.video }.filter { !it.isShort && !it.isLive }
+        return candidates.firstOrNull { it.id !in recent } ?: candidates.firstOrNull()
+    }
+
+    // ───────── loading ─────────
+    private fun load(video: Video, startMs: Long?, force: Boolean = false) {
+        loadJob?.cancel()
+        skipped.clear()
+        recordedHistory = false
+        loadJob = scope.launch {
+            val settings = app.settings.value
+            try {
+                val info = YouTube.stream(video.id, force)
+                val full = info.toVideo()
+                val base = _now.value ?: NowPlaying(video)
+                _now.value = base.copy(
+                    video = full,
+                    info = info,
+                    related = YouTube.related(info),
+                    chapters = YouTube.chapters(info),
+                    loading = false,
+                    error = null,
+                )
+                val source = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, false) }
+                    ?: error("No playable stream found")
+                var start = startMs ?: 0L
+                if (startMs == null && settings.resume && !full.isShort) {
+                    app.library.data.progress[video.id]?.let { p ->
+                        if (p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) start = p.positionMs
+                    }
+                }
+                player.setMediaSource(source, start)
+                player.playbackParameters = player.playbackParameters.withSpeed(if (full.isShort) 1f else settings.speed)
+                player.repeatMode = if (full.isShort) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                applyTrackPreferences()
+                player.prepare()
+                player.play()
+                if (settings.sponsorBlock && !full.isShort) loadSegments(full.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _now.value = (_now.value ?: NowPlaying(video)).copy(loading = false, error = e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun applyTrackPreferences() {
+        val s = app.settings.value
+        val max = s.maxQuality * 16 / 9
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(max, max)
+            .setPreferredAudioLanguage(null)
+            .setPreferredTextLanguage(if (s.captions) s.language else null)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captions)
+            .build()
+    }
+
+    fun setCaptions(on: Boolean) {
+        app.settings.update { it.copy(captions = on) }
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on)
+            .setPreferredTextLanguage(if (on) app.settings.value.language else null)
+            .build()
+    }
+
+    private fun buildSource(info: StreamInfo, video: Video, codec: com.vitube.app.data.Codec, audioOnly: Boolean): MediaSource? {
+        val ds = YouTubeDataSource.factory()
+        val item = MediaItem.Builder()
+            .setMediaId(video.id)
+            .setUri(Uri.parse(video.url))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(video.title)
+                    .setArtist(video.channelName)
+                    .setArtworkUri(Uri.parse(video.thumb))
+                    .build(),
+            )
+        // Live streams → HLS
+        if (video.isLive && !info.hlsUrl.isNullOrBlank()) {
+            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+        }
+        // Normal videos → locally generated DASH manifest
+        DashBuilder.build(info, codec, audioOnly)?.let { xml ->
+            val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
+            return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
+        }
+        if (!info.dashMpdUrl.isNullOrBlank()) {
+            return DashMediaSource.Factory(ds).createMediaSource(item.setUri(info.dashMpdUrl).setMimeType(MimeTypes.APPLICATION_MPD).build())
+        }
+        if (!info.hlsUrl.isNullOrBlank()) {
+            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+        }
+        // Last resort: a muxed (video+audio) progressive stream, usually 360p.
+        val muxed = info.videoStreams.filter { it.isUrl }.maxByOrNull { it.height } ?: return null
+        return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(muxed.content).build())
+    }
+
+    // ───────── SponsorBlock, progress, history ─────────
+    private fun loadSegments(id: String) {
+        scope.launch {
+            val skip = app.settings.value.sbSkip
+            val segs = app.community.sponsorSegments(id, skip)
+            val cur = _now.value
+            if (cur?.video?.id == id) _now.value = cur.copy(segments = segs)
+        }
+    }
+
+    private fun startTicker() {
+        if (tickJob?.isActive == true) return
+        tickJob = scope.launch {
+            var n = 0
+            while (isActive && player.isPlaying) {
+                checkSegments()
+                if (++n % 20 == 0) saveProgress()
+                delay(250)
+            }
+        }
+    }
+
+    private fun checkSegments() {
+        val cur = _now.value ?: return
+        val pos = player.currentPosition / 1000.0
+        for (s in cur.segments) {
+            if (pos >= s.start && pos < s.end - 0.3 && s.uuid !in skipped) {
+                skipped += s.uuid
+                player.seekTo((s.end * 1000).toLong())
+                _messages.tryEmit("Skipped ${com.vitube.app.data.SB_CATEGORIES[s.category] ?: "segment"}")
+            }
+        }
+    }
+
+    fun saveProgress() {
+        if (!::player.isInitialized) return
+        val cur = _now.value ?: return
+        if (cur.video.isShort || cur.video.isLive) return
+        val dur = player.duration
+        val pos = player.currentPosition
+        if (dur > 0 && pos > 3000 && !app.settings.value.pauseHistory) app.library.setProgress(cur.video.id, pos, dur)
+    }
+
+    private fun recordHistory() {
+        if (recordedHistory) return
+        val cur = _now.value ?: return
+        recordedHistory = true
+        app.library.addHistory(cur.video, app.settings.value.pauseHistory)
+    }
+
+    private fun onEnded() {
+        val cur = _now.value ?: return
+        if (!cur.video.isLive && player.duration > 0) app.library.setProgress(cur.video.id, player.duration, player.duration)
+        if (sleepAtEnd) {
+            sleepAtEnd = false
+            _messages.tryEmit("Sleep timer: stopped")
+            return
+        }
+        if (app.settings.value.autoplay || cur.queue.isNotEmpty()) {
+            nextVideo()?.let { next ->
+                _messages.tryEmit("Up next: ${next.title}")
+                play(next, cur.queue, cur.queueTitle)
+            }
+        }
+    }
+}
