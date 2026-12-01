@@ -3,6 +3,7 @@ package com.vitube.app.data
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
@@ -66,40 +67,85 @@ object SubscriptionHydrator {
 }
 
 /**
- * Videos from outside your subscriptions for the Home mix: the "related" lists of a few
- * random videos you watched (or from your feed), so they match your taste. Computed on the
- * phone from public pages only — nothing is personalised on YouTube's side.
+ * Videos from outside your subscriptions for Home, like YouTube's recommendations. Gathered
+ * on the phone from three public sources, then mixed so no source or channel dominates:
+ *  1. "related videos" of things you watched (or that are in your feed),
+ *  2. searches for the topics you watch most (keywords from your history, or your channels' names),
+ *  3. trending charts for your region (music, gaming, podcasts, movies).
  */
 object Discover {
     fun invalidate() { loadedAt = 0; _items.value = emptyList() }
     private val _items = MutableStateFlow<List<Video>>(emptyList())
     val items: StateFlow<List<Video>> = _items
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading
     private var loadedAt = 0L
     private val lock = Mutex()
 
-    suspend fun load(history: List<Video>, feed: List<Video>, force: Boolean = false) = lock.withLock {
-        if (!force && _items.value.isNotEmpty() && System.currentTimeMillis() - loadedAt < 30 * 60_000) return@withLock
-        val seeds = (history.take(30).shuffled().take(3) + feed.filterNot { it.isShort }.take(60).shuffled().take(3))
-            .distinctBy { it.id }.take(5)
-        if (seeds.isEmpty()) return@withLock
-        val seedIds = seeds.map { it.id }.toSet()
-        val found = java.util.Collections.synchronizedList(mutableListOf<Video>())
-        val sem = kotlinx.coroutines.sync.Semaphore(3)
-        kotlinx.coroutines.coroutineScope {
-            seeds.forEach { seed ->
-                launch {
-                    sem.withPermit {
-                        runCatching { YouTube.related(YouTube.stream(seed.id)) }.getOrNull()
-                            ?.filterIsInstance<Item.V>()?.map { it.video }
-                            ?.filter { !it.isShort && !it.isLive && it.id !in seedIds }
-                            ?.let { found.addAll(it) }
-                    }
-                }
-            }
+    private val STOP = setOf(
+        "this", "that", "with", "from", "your", "what", "when", "will", "have", "about", "they", "their", "there", "here", "into",
+        "more", "most", "than", "then", "them", "were", "been", "being", "just", "like", "make", "made", "only", "over", "some",
+        "very", "best", "full", "part", "official", "video", "videos", "episode", "live", "new", "how", "why", "the", "and", "for",
+        "you", "are", "all", "out", "can", "not", "but", "one", "two", "after", "before", "every", "first", "last", "time", "world",
+        "shorts", "short", "vs", "ft", "feat", "hd", "4k", "trailer", "review", "reaction", "today", "2024", "2025", "2026",
+    )
+
+    /** The words that show up most in the titles you watched: your current interests. */
+    fun topics(history: List<Video>, channels: List<Channel>, count: Int): List<String> {
+        val words = history.take(60).flatMap { v ->
+            v.title.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { w -> w.length >= 4 && w !in STOP && !w.all { it.isDigit() } }.distinct()
         }
-        if (found.isNotEmpty()) {
-            _items.value = found.distinctBy { it.id }.shuffled()
-            loadedAt = System.currentTimeMillis()
+        val common = words.groupingBy { it }.eachCount().filter { it.value >= 2 }.entries.sortedByDescending { it.value }.map { it.key }.take(12)
+        val picked = common.shuffled().take(count)
+        if (picked.size >= count) return picked
+        // Not enough history yet: use the names of channels you follow ("videos like this channel").
+        return picked + channels.shuffled().map { it.name }.filter { it.isNotBlank() }.take(count - picked.size)
+    }
+
+    suspend fun load(history: List<Video>, feed: List<Video>, channels: List<Channel> = emptyList(), force: Boolean = false) = lock.withLock {
+        if (!force && _items.value.isNotEmpty() && System.currentTimeMillis() - loadedAt < 30 * 60_000) return@withLock
+        _loading.value = true
+        try {
+            val seeds = (history.take(30).shuffled().take(3) + feed.filterNot { it.isShort }.take(60).shuffled().take(2)).distinctBy { it.id }
+            val seedIds = seeds.map { it.id }.toSet()
+            val queries = topics(history, channels, 3)
+            val kiosks = YouTube.kiosks.map { it.first }.filter { it != "live" }.shuffled().take(2)
+            val sem = kotlinx.coroutines.sync.Semaphore(4)
+            val buckets = kotlinx.coroutines.coroutineScope {
+                val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<Video>>>()
+                seeds.forEach { seed ->
+                    jobs += async { sem.withPermit { runCatching { YouTube.related(YouTube.stream(seed.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
+                }
+                queries.forEach { q ->
+                    jobs += async { sem.withPermit { runCatching { YouTube.search(q, SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
+                }
+                kiosks.forEach { k ->
+                    jobs += async { sem.withPermit { runCatching { YouTube.kiosk(k).shuffled().take(15) }.getOrDefault(emptyList()) } }
+                }
+                jobs.map { it.await() }
+            }
+            // Take from each source in turn so the mix stays varied.
+            val cleaned = buckets.map { b -> b.filter { !it.isShort && !it.isLive && it.id !in seedIds && (it.duration == 0L || it.duration > 60) }.shuffled() }
+            val mixed = mutableListOf<Video>()
+            var i = 0
+            while (cleaned.any { it.size > i }) {
+                cleaned.shuffled().forEach { b -> b.getOrNull(i)?.let { mixed += it } }
+                i++
+            }
+            // At most 3 videos per channel.
+            val perChannel = mutableMapOf<String, Int>()
+            val result = mixed.distinctBy { it.id }.filter { v ->
+                val key = v.channelId.ifBlank { v.channelName }
+                val n = perChannel.getOrDefault(key, 0)
+                perChannel[key] = n + 1
+                n < 3
+            }
+            if (result.isNotEmpty()) {
+                _items.value = result
+                loadedAt = System.currentTimeMillis()
+            }
+        } finally {
+            _loading.value = false
         }
     }
 }

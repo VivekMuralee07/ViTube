@@ -102,23 +102,34 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
 /** Vertical uploads that aren't marked as Shorts usually say so in the title. */
 fun isVertical(v: Video) = Regex("""(?i)#shorts?\b|#vertical""").containsMatchIn(v.title)
 
-/** Puts one video from outside your subscriptions after every three subscription videos. */
+/**
+ * YouTube-style Home: mostly recommendations from outside your subscriptions, with your
+ * subscriptions' videos woven in (pattern: new, sub, new, new, sub, …).
+ */
 fun withDiscovery(mix: List<Video>, extra: List<Video>, seed: Int): List<Video> {
     if (extra.isEmpty()) return mix
     val others = extra.shuffled(kotlin.random.Random(seed)).toMutableList()
-    val seen = mix.map { it.id }.toMutableSet()
+    val subs = mix.toMutableList()
+    val seen = mutableSetOf<String>()
     val out = mutableListOf<Video>()
-    mix.forEachIndexed { i, v ->
-        out += v
-        if (i % 3 == 2) {
-            while (others.isNotEmpty()) {
-                val o = others.removeAt(0)
-                if (seen.add(o.id)) { out += o; break }
-            }
+    fun take(list: MutableList<Video>) {
+        while (list.isNotEmpty()) {
+            val v = list.removeAt(0)
+            if (seen.add(v.id)) { out += v; return }
         }
     }
-    others.filter { seen.add(it.id) }.take(20).let { out += it }
-    return out
+    var step = 0
+    while (others.isNotEmpty() || subs.isNotEmpty()) {
+        val source = when {
+            others.isEmpty() -> subs
+            subs.isEmpty() -> others
+            step % 3 == 1 -> subs
+            else -> others
+        }
+        take(source)
+        step++
+    }
+    return out.take(200)
 }
 
 fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): List<Video> {
@@ -155,9 +166,10 @@ fun HomeScreen() {
     }
 
     val discover by com.vitube.app.data.Discover.items.collectAsStateWithLifecycle()
+    val discoverLoading by com.vitube.app.data.Discover.loading.collectAsStateWithLifecycle()
     LaunchedEffect(lib.subscriptions.size) { Feed.load(lib.subscriptions) }
     LaunchedEffect(feed != null) {
-        if (feed != null) com.vitube.app.data.Discover.load(lib.history.map { it.video }, feed.orEmpty())
+        if (feed != null) com.vitube.app.data.Discover.load(lib.history.map { it.video }, feed.orEmpty(), lib.subscriptions)
     }
     // Tapping the Home tab while already on Home: back to the top with a fresh mix.
     LaunchedEffect(Unit) { com.vitube.app.ui.homeReselect.collect { chip = "foryou"; reshuffle() } }
@@ -173,7 +185,7 @@ fun HomeScreen() {
             reshuffle()
             scope.launch {
                 Feed.load(lib.subscriptions, force = true)
-                com.vitube.app.data.Discover.load(lib.history.map { it.video }, Feed.items.value.orEmpty(), force = true)
+                com.vitube.app.data.Discover.load(lib.history.map { it.video }, Feed.items.value.orEmpty(), lib.subscriptions, force = true)
             }
         }) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -199,7 +211,7 @@ fun HomeScreen() {
                     "foryou" -> {
                         val subscribed = lib.subscriptions.map { it.id }.toSet()
                         val extra = filter(discover.map { Item.V(it) }).map { (it as Item.V).video }
-                            .filter { it.channelId !in subscribed && !isVertical(it) && app.library.progressRatio(it.id) < 0.9f }
+                            .filter { (it.channelId.isBlank() || it.channelId !in subscribed) && !isVertical(it) && app.library.progressRatio(it.id) < 0.9f }
                         withDiscovery(forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }, extra, seed)
                     }
                     "discover" -> {
@@ -214,6 +226,12 @@ fun HomeScreen() {
                     else -> regular
                 }
                 if (feed == null && error == null) item { Loading() }
+                if ((chip == "foryou" || chip == "discover") && discoverLoading && discover.isEmpty()) item {
+                    Text(
+                        "Finding videos for you…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 error?.let { e -> item { ErrorState(e) { scope.launch { Feed.load(lib.subscriptions, true) } } } }
                 if (feed != null && videos.isEmpty()) item { EmptyState(Icons.Outlined.Subscriptions, "Nothing here", "No videos match this filter.") }
                 if (videos.isNotEmpty()) item {
