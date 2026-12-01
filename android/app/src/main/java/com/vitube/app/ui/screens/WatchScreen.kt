@@ -215,7 +215,7 @@ private fun FullscreenEffect(fullscreen: Boolean) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WatchDetails() {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
