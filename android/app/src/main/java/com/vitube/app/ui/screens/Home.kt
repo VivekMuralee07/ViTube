@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material3.Button
@@ -92,6 +93,25 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
     }
 }
 
+/**
+ * A shuffled mix of videos from subscribed channels: channels take turns so one prolific
+ * channel can't fill the page, watched videos are left out, and every shuffle is different.
+ */
+fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): List<Video> {
+    val rnd = kotlin.random.Random(seed)
+    val byChannel = videos.filter { !it.isShort && !watched(it.id) }
+        .groupBy { it.channelId.ifBlank { it.channelName } }
+        .values.map { it.shuffled(rnd).toMutableList() }
+        .shuffled(rnd)
+    val out = mutableListOf<Video>()
+    var round = 0
+    while (out.size < 120 && byChannel.any { it.size > round }) {
+        byChannel.shuffled(rnd).forEach { list -> list.getOrNull(round)?.let { out += it } }
+        round++
+    }
+    return out
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen() {
@@ -102,9 +122,17 @@ fun HomeScreen() {
     val error by Feed.error.collectAsStateWithLifecycle()
     val filter = rememberFilter()
     val scope = rememberCoroutineScope()
-    var chip by rememberSaveable { mutableStateOf("all") }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var chip by rememberSaveable { mutableStateOf("foryou") }
+    var seed by rememberSaveable { mutableStateOf(kotlin.random.Random.nextInt()) }
+    val reshuffle = {
+        seed = kotlin.random.Random.nextInt()
+        scope.launch { listState.animateScrollToItem(0) }
+    }
 
     LaunchedEffect(lib.subscriptions.size) { Feed.load(lib.subscriptions) }
+    // Tapping the Home tab while already on Home: back to the top with a fresh mix.
+    LaunchedEffect(Unit) { com.vitube.app.ui.homeReselect.collect { chip = "foryou"; reshuffle() } }
 
     Column(Modifier.fillMaxSize()) {
         TopBar()
@@ -116,33 +144,40 @@ fun HomeScreen() {
         val continueWatching = lib.history.map { it.video }.filter { v ->
             lib.progress[v.id]?.let { p -> p.durationMs > 60_000 && p.positionMs > p.durationMs * 0.03 && p.positionMs < p.durationMs * 0.92 } == true
         }.take(16)
-        PullToRefreshBox(isRefreshing = progress < 1f, onRefresh = { scope.launch { Feed.load(lib.subscriptions, force = true) } }) {
-            LazyColumn(Modifier.fillMaxSize()) {
+        PullToRefreshBox(isRefreshing = progress < 1f, onRefresh = { reshuffle(); scope.launch { Feed.load(lib.subscriptions, force = true) } }) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("all" to "All", "today" to "Today", "week" to "This week", "unwatched" to "Unwatched", "live" to "Live")) { (id, label) ->
-                            FilterChip(selected = chip == id, onClick = { chip = id }, label = { Text(label) })
+                        items(listOf("foryou" to "For you", "latest" to "Latest", "today" to "Today", "unwatched" to "Unwatched", "live" to "Live")) { (id, label) ->
+                            FilterChip(selected = chip == id, onClick = { if (chip == id && id == "foryou") { reshuffle() } else { chip = id } }, label = { Text(label) })
                         }
                     }
                 }
-                if (chip == "all" && continueWatching.isNotEmpty()) item { VideoShelf("Continue watching", continueWatching) }
                 val all = filter((feed ?: emptyList()).map { Item.V(it) }).map { (it as Item.V).video }
                 val shorts = all.filter { it.isShort }
-                var videos = all.filterNot { it.isShort }
-                videos = when (chip) {
-                    "today" -> videos.filter { Feed.isRecent(it, 24) }
-                    "week" -> videos.filter { Feed.isRecent(it, 24 * 7) }
-                    "unwatched" -> videos.filter { app.library.progressRatio(it.id) < 0.05f }
-                    "live" -> videos.filter { it.isLive }
-                    else -> videos
+                val regular = all.filterNot { it.isShort }
+                val videos = when (chip) {
+                    "foryou" -> forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }
+                    "today" -> regular.filter { Feed.isRecent(it, 24) }
+                    "unwatched" -> regular.filter { app.library.progressRatio(it.id) < 0.05f }
+                    "live" -> regular.filter { it.isLive }
+                    else -> regular
                 }
+                if (chip == "foryou" && continueWatching.isNotEmpty()) item { VideoShelf("Continue watching", continueWatching) }
                 if (feed == null && error == null) item { Loading() }
                 error?.let { e -> item { ErrorState(e) { scope.launch { Feed.load(lib.subscriptions, true) } } } }
                 if (feed != null && videos.isEmpty()) item { EmptyState(Icons.Outlined.Subscriptions, "Nothing here", "No videos match this filter.") }
-                item { if (videos.isNotEmpty()) SectionHeader("Latest from your subscriptions") }
-                items(videos.take(12), key = { "f" + it.id }) { VideoCard(it) }
-                if (chip == "all" && shorts.isNotEmpty() && !settings.hideShorts) item { VideoShelf("Shorts", shorts.take(20)) }
-                items(videos.drop(12).take(150), key = { "g" + it.id }) { VideoCard(it) }
+                if (videos.isNotEmpty()) item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { SectionHeader(if (chip == "foryou") "For you" else "Latest from your subscriptions") }
+                        if (chip == "foryou") IconButton(onClick = { reshuffle() }, modifier = Modifier.padding(top = 6.dp, end = 8.dp)) {
+                            Icon(Icons.Default.Shuffle, "Shuffle")
+                        }
+                    }
+                }
+                items(videos.take(10), key = { "f" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
+                if (chip == "foryou" && shorts.isNotEmpty() && !settings.hideShorts) item { VideoShelf("Shorts", shorts.shuffled(kotlin.random.Random(seed)).take(20)) }
+                items(videos.drop(10).take(150), key = { "g" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
             }
         }
     }

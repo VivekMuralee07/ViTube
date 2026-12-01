@@ -23,6 +23,8 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var community: Community
         private set
+    lateinit var updater: com.vitube.app.data.Updater
+        private set
     private val http by lazy { NetworkDownloader.createClient() }
 
     override fun onCreate() {
@@ -31,6 +33,7 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         settings = SettingsStore(this)
         library = Library(this)
         community = Community(http)
+        updater = com.vitube.app.data.Updater(this, http)
         val s = settings.value
         NewPipe.init(NetworkDownloader(http), Localization(s.language, s.region), ContentCountry(s.region))
         PlayerManager.init(this)

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.navigation.NavHostController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -104,6 +105,9 @@ val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 val LocalSnackbar = staticCompositionLocalOf<(String) -> Unit> { {} }
 val LocalPip = androidx.compose.runtime.compositionLocalOf { false }
 
+/** Emitted when the Home tab is tapped while Home is already showing. */
+val homeReselect = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
 /** Links opened from other apps (VIEW / SEND intents). */
 val deepLinks = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -129,11 +133,16 @@ fun ViTubeAppUi(inPip: Boolean) {
 
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
+    LaunchedEffect(Unit) {
+        delay(3000)
+        if (com.vitube.app.ViTubeApp.instance.settings.value.autoUpdateCheck) com.vitube.app.ViTubeApp.instance.updater.check()
+    }
     val libState by com.vitube.app.ViTubeApp.instance.library.state.collectAsStateWithLifecycle()
     val subsCount = libState.subscriptions.size
     LaunchedEffect(subsCount) { delay(1500); com.vitube.app.data.SubscriptionHydrator.run(com.vitube.app.ViTubeApp.instance.library) }
 
     CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip) {
+        UpdateDialog()
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHost) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -146,10 +155,14 @@ fun ViTubeAppUi(inPip: Boolean) {
                             NavigationBarItem(
                                 selected = sel,
                                 onClick = {
-                                    navController.navigate(t.route) {
-                                        popUpTo("home") { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    if (sel) {
+                                        if (t.route == "home") homeReselect.tryEmit(Unit)
+                                    } else {
+                                        navController.navigate(t.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
                                 },
                                 icon = { Icon(if (sel) t.selected else t.icon, null) },
