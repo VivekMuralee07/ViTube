@@ -34,6 +34,8 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         library = Library(this)
         community = Community(http)
         updater = com.vitube.app.data.Updater(this, http)
+        com.vitube.app.data.Downloads.init(this)
+        com.vitube.app.data.NewVideos.schedule(this)
         val s = settings.value
         NewPipe.init(NetworkDownloader(http), Localization(s.language, s.region), ContentCountry(s.region))
         PlayerManager.init(this)

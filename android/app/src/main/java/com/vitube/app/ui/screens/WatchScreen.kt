@@ -2,7 +2,6 @@ package com.vitube.app.ui.screens
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -130,7 +129,6 @@ import com.vitube.app.ui.components.SubscribeButton
 import com.vitube.app.ui.components.VideoRow
 import com.vitube.app.ui.components.rememberFilter
 import com.vitube.app.ui.components.shareVideo
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -566,28 +564,21 @@ private fun Chip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: S
 @Composable
 private fun SleepTimerChip() {
     var open by remember { mutableStateOf(false) }
-    var job by remember { mutableStateOf<Job?>(null) }
-    val scope = rememberCoroutineScope()
+    val label by PlayerManager.sleepLabel.collectAsStateWithLifecycle()
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
     val snackbar = LocalSnackbar.current
     Box {
-        Chip(Icons.Default.Bedtime, if (job?.isActive == true || PlayerManager.sleepAtEnd) "Sleep on" else "Sleep", selected = job?.isActive == true || PlayerManager.sleepAtEnd) { open = true }
+        Chip(Icons.Default.Bedtime, label?.let { "Sleep: $it" } ?: "Sleep", selected = label != null) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            fun set(min: Int?) {
-                open = false
-                job?.cancel()
-                PlayerManager.sleepAtEnd = false
-                when (min) {
-                    null -> snackbar("Sleep timer off")
-                    0 -> { PlayerManager.sleepAtEnd = true; snackbar("Will stop at the end of this video") }
-                    else -> {
-                        job = scope.launch { delay(min * 60_000L); PlayerManager.player.pause() }
-                        snackbar("Sleep timer: $min minutes")
-                    }
-                }
+            if (label != null) DropdownMenuItem(text = { Text("Turn off") }, onClick = { open = false; PlayerManager.cancelSleep(); snackbar("Sleep timer off") })
+            listOf(10, 15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem(text = { Text("$m minutes") }, onClick = { open = false; PlayerManager.sleepIn(m) }) }
+            if (now?.chapters?.isNotEmpty() == true) {
+                DropdownMenuItem(text = { Text("End of chapter") }, onClick = {
+                    open = false
+                    if (!PlayerManager.sleepAtChapterEnd()) snackbar("This is the last chapter — use End of video")
+                })
             }
-            DropdownMenuItem(text = { Text("Off") }, onClick = { set(null) })
-            listOf(15, 30, 45, 60).forEach { m -> DropdownMenuItem(text = { Text("$m minutes") }, onClick = { set(m) }) }
-            DropdownMenuItem(text = { Text("End of video") }, onClick = { set(0) })
+            DropdownMenuItem(text = { Text("End of video") }, onClick = { open = false; PlayerManager.sleepAtVideoEnd() })
         }
     }
 }
@@ -643,37 +634,28 @@ private fun QualityOption(label: String, subtitle: String?, selected: Boolean, o
 private fun DownloadChip(context: Context, info: org.schabi.newpipe.extractor.stream.StreamInfo) {
     var open by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
+    val nav = LocalNav.current
+    val downloads by com.vitube.app.data.Downloads.items.collectAsStateWithLifecycle()
+    val mine = downloads.filter { it.video.id == info.id }
+    val label = when {
+        mine.any { it.status == "done" } -> "Downloaded"
+        mine.any { it.status == "downloading" || it.status == "merging" || it.status == "queued" } -> "Downloading…"
+        else -> "Download"
+    }
     Box {
-        Chip(Icons.Default.Download, "Download") { open = true }
+        Chip(Icons.Default.Download, label, selected = mine.any { it.status == "done" }) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            info.videoStreams.filter { it.isUrl }.sortedByDescending { it.height }.distinctBy { it.height }.forEach { s ->
-                DropdownMenuItem(text = { Text("Video ${s.resolution} (${s.format?.suffix ?: "mp4"})") }, onClick = {
+            val video = with(YouTube) { info.toVideo() }
+            com.vitube.app.data.Downloads.choices(info).forEach { c ->
+                DropdownMenuItem(text = { Text(c.label) }, onClick = {
                     open = false
-                    enqueueDownload(context, s.content, info.name, s.format?.suffix ?: "mp4")
-                    snackbar("Downloading to Downloads/ViTube")
+                    com.vitube.app.data.Downloads.enqueue(context, video, c)
+                    snackbar("Downloading ${c.label} — see Library → Downloads")
                 })
             }
-            info.audioStreams.filter { it.isUrl && it.audioTrackType.let { t -> t == null || t == org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL } }
-                .sortedByDescending { it.averageBitrate }.distinctBy { it.format }.forEach { a ->
-                    DropdownMenuItem(text = { Text("Audio ${a.averageBitrate.takeIf { it > 0 }?.let { "${it}kbps " } ?: ""}(${a.format?.suffix ?: "m4a"})") }, onClick = {
-                        open = false
-                        enqueueDownload(context, a.content, info.name, a.format?.suffix ?: "m4a")
-                        snackbar("Downloading to Downloads/ViTube")
-                    })
-                }
+            if (mine.isNotEmpty()) DropdownMenuItem(text = { Text("Open Downloads") }, onClick = { open = false; nav.go("downloads") })
         }
     }
-}
-
-private fun enqueueDownload(context: Context, url: String, title: String, ext: String) {
-    val safe = title.replace(Regex("""[\\/:*?"<>|]"""), " ").trim().take(120).ifBlank { "video" }
-    val req = DownloadManager.Request(Uri.parse(url))
-        .setTitle(title)
-        .setDescription("ViTube")
-        .addRequestHeader("User-Agent", com.vitube.app.data.NetworkDownloader.USER_AGENT)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ViTube/$safe.$ext")
-    (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
 }
 
 /** Makes timestamps seekable and URLs clickable. */

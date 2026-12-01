@@ -185,6 +185,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("library") { LibraryScreen() }
                 composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
                 composable("music") { com.vitube.app.ui.screens.MusicScreen() }
+                composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
                 composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
                 composable("watch") { WatchScreen() }
                 composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }

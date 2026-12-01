@@ -139,7 +139,10 @@ fun ChannelScreen(id: String) {
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().clickable { aboutOpen = !aboutOpen }.padding(bottom = 4.dp),
                 )
             }
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SubscribeButton(p.channel) }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                SubscribeButton(p.channel)
+                com.vitube.app.ui.components.BellButton(p.channel.id, p.channel.name)
+            }
         }
         if (tabs.isNotEmpty()) item {
             val idx = tabs.indexOf(tab).coerceAtLeast(0)

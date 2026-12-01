@@ -30,6 +30,22 @@ data class LibraryData(
     val savedPlaylists: List<PlaylistRef> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val hiddenVideos: List<String> = emptyList(),
+    /** Taste profiles: each keeps its own history, resume positions, searches and hidden videos. */
+    val profiles: List<Profile> = listOf(Profile("default", "Me")),
+    val activeProfile: String = "default",
+    /** Stored state of the profiles that are not active. */
+    val profileData: Map<String, ProfileState> = emptyMap(),
+)
+
+@Serializable
+data class Profile(val id: String, val name: String)
+
+@Serializable
+data class ProfileState(
+    val history: List<HistoryEntry> = emptyList(),
+    val progress: Map<String, Progress> = emptyMap(),
+    val searchHistory: List<String> = emptyList(),
+    val hiddenVideos: List<String> = emptyList(),
 )
 
 val json = Json {
@@ -85,6 +101,9 @@ class Library(context: Context) {
         }
         return added
     }
+    fun isBelled(id: String) = data.subscriptions.any { it.id == id && it.notify }
+    fun setBell(id: String, on: Boolean) = edit { d -> d.copy(subscriptions = d.subscriptions.map { if (it.id == id) it.copy(notify = on) else it }) }
+
     fun updateChannelMeta(ch: Channel) = edit { d ->
         d.copy(subscriptions = d.subscriptions.map {
             if (it.id == ch.id) it.copy(name = ch.name.ifBlank { it.name }, avatar = ch.avatar ?: it.avatar) else it
@@ -183,6 +202,35 @@ class Library(context: Context) {
     }
     fun removeSearch(q: String) = edit { d -> d.copy(searchHistory = d.searchHistory - q) }
     fun clearSearchHistory() = edit { it.copy(searchHistory = emptyList()) }
+
+    // ───────── taste profiles ─────────
+    val activeProfileName get() = data.profiles.firstOrNull { it.id == data.activeProfile }?.name ?: "Me"
+
+    fun switchProfile(id: String) = edit { d ->
+        if (id == d.activeProfile || d.profiles.none { it.id == id }) return@edit d
+        val stash = ProfileState(d.history, d.progress, d.searchHistory, d.hiddenVideos)
+        val next = d.profileData[id] ?: ProfileState()
+        d.copy(
+            activeProfile = id,
+            history = next.history, progress = next.progress, searchHistory = next.searchHistory, hiddenVideos = next.hiddenVideos,
+            profileData = d.profileData - id + (d.activeProfile to stash),
+        )
+    }
+
+    fun createProfile(name: String): String {
+        val id = "p-" + UUID.randomUUID().toString().take(8)
+        edit { d -> d.copy(profiles = d.profiles + Profile(id, name.ifBlank { "Profile ${d.profiles.size + 1}" })) }
+        switchProfile(id)
+        return id
+    }
+
+    fun renameProfile(id: String, name: String) = edit { d -> d.copy(profiles = d.profiles.map { if (it.id == id) it.copy(name = name) else it }) }
+
+    fun deleteProfile(id: String) {
+        if (id == "default") return
+        if (data.activeProfile == id) switchProfile("default")
+        edit { d -> d.copy(profiles = d.profiles.filterNot { it.id == id }, profileData = d.profileData - id) }
+    }
 
     // ───────── backup ─────────
     fun export(): String = json.encodeToString(LibraryData.serializer(), data)

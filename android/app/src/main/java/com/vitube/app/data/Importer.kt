@@ -81,16 +81,56 @@ object Importer {
         return Result("Google Takeout", subscriptions = subs)
     }
 
+    // Takeout names Watch later / Liked videos in the account's language.
+    private val WATCH_LATER = listOf("watch later", "ver más tarde", "ver mais tarde", "assistir mais tarde", "à regarder plus tard", "später ansehen",
+        "guarda più tardi", "बाद में देखें", "tonton nanti", "daha sonra izle", "смотреть позже", "後で見る", "나중에 볼 동영상", "xem sau", "ดูภายหลัง")
+    private val LIKED = listOf("liked videos", "videos que me gustan", "vídeos que me gustan", "vídeos marcados com", "vídeos que gostei", "vidéos j'aime",
+        "mag ich", "video piaciuti", "पसंद किए गए वीडियो", "video yang disukai", "beğenilen videolar", "понравившиеся", "高く評価した動画",
+        "좋아요 표시한 동영상", "video đã thích", "วิดีโอที่ชอบ")
+
+    /**
+     * A CSV whose first column holds video IDs: a Takeout playlist, Watch later, Liked videos,
+     * or the YouTube Music library (which also has song/artist columns).
+     */
     fun takeoutPlaylistCsv(text: String, fileName: String): Result {
         val rows = parseCsv(text)
-        val ids = rows.mapNotNull { r -> r.firstOrNull()?.trim()?.takeIf { VIDEO_ID.matches(it) } }
-        val title = fileName.substringAfterLast('/').removeSuffix(".csv").removeSuffix("-videos")
+        val header = rows.firstOrNull()?.map { it.lowercase() }.orEmpty()
+        val dataRows = rows.filter { r -> r.firstOrNull()?.trim()?.let { VIDEO_ID.matches(it) } == true }
+        val isMusic = header.any { "song" in it } || header.any { "artist" in it }
+        val titleCol = header.indexOfFirst { "song title" in it || it == "title" }
+        val artistCol = header.indexOfFirst { "artist" in it }
+        val videos = dataRows.map { r ->
+            Video(
+                r[0].trim(),
+                title = if (titleCol > 0) r.getOrNull(titleCol).orEmpty() else "",
+                channelName = if (artistCol > 0) r.getOrNull(artistCol).orEmpty() else "",
+            )
+        }
+        val ids = videos.map { it.id }
+        val base = fileName.substringAfterLast('/').substringBeforeLast('.')
+            .replace(Regex("""-(videos|vídeos|vidéos|video|videolar|видео|動画|동영상)$""", RegexOption.IGNORE_CASE), "")
+        val lower = base.lowercase()
         return when {
-            title.equals("Watch later", true) -> Result("Google Takeout", watchLater = ids)
-            title.equals("Liked videos", true) -> Result("Google Takeout", liked = ids)
-            ids.isNotEmpty() -> Result("Google Takeout", playlists = listOf(ImportedPlaylist(title, videos = ids.map { Video(it) })))
+            isMusic -> Result("Google Takeout", playlists = listOf(ImportedPlaylist("YouTube Music library", videos = videos)))
+            WATCH_LATER.any { lower.startsWith(it) || lower == it } -> Result("Google Takeout", watchLater = ids)
+            LIKED.any { lower.startsWith(it) || lower.contains(it) } -> Result("Google Takeout", liked = ids)
+            ids.isNotEmpty() -> Result("Google Takeout", playlists = listOf(ImportedPlaylist(base, videos = videos)))
             else -> Result("Google Takeout")
         }
+    }
+
+    /** Classifies a CSV found inside a Takeout archive by its contents (works in every language). */
+    private fun takeoutCsvByContent(text: String, fileName: String): Result {
+        val rows = parseCsv(text)
+        if (rows.isEmpty()) return Result("")
+        val header = rows.first().map { it.lowercase() }
+        val subs = rows.filter { r -> r.size >= 2 && CHANNEL_ID.matches(r[0].trim()) && r.any { "/channel/" in it } }
+        if (subs.isNotEmpty()) return takeoutSubscriptionsCsv(text)
+        val hasVideoIds = rows.any { r -> r.firstOrNull()?.trim()?.let { VIDEO_ID.matches(it) } == true }
+        val isMusic = header.any { "song" in it || "artist" in it }
+        // Playlists have 2 columns (id + time added); wide video tables are your own uploads' metadata.
+        if (hasVideoIds && (isMusic || header.size <= 3)) return takeoutPlaylistCsv(text, fileName)
+        return Result("")
     }
 
     fun takeoutHistoryJson(arr: JsonArray): Result {
@@ -230,12 +270,8 @@ object Importer {
     }
 
     // ───────── zip & dispatch ─────────
-    private fun wantedInZip(name: String): Boolean {
-        val n = name.lowercase()
-        if (!Regex("""\.(csv|json|html|opml|xml|db)$""").containsMatchIn(n)) return false
-        return Regex("""(^|/)(subscriptions|playlists|history)/""").containsMatchIn(n) ||
-            Regex("""(subscriptions|newpipe|freetube|watch-history)[^/]*$""").containsMatchIn(n) || n.endsWith(".opml")
-    }
+    private fun wantedInZip(name: String): Boolean =
+        Regex("""\.(csv|json|html|opml|xml|db)$""").containsMatchIn(name.lowercase())
 
     fun merge(results: List<Result>, kind: String): Result = Result(
         kind = kind,
@@ -257,7 +293,11 @@ object Importer {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (!entry.isDirectory && wantedInZip(entry.name)) {
-                        parts += runCatching { parse(entry.name, zip.readBytes()) }.getOrDefault(Result(""))
+                        val bytes = zip.readBytes()
+                        parts += runCatching {
+                            if (entry.name.lowercase().endsWith(".csv")) takeoutCsvByContent(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"), entry.name)
+                            else parse(entry.name, bytes)
+                        }.getOrDefault(Result(""))
                     }
                 }
             }
