@@ -138,6 +138,8 @@ fun WatchScreen() {
     val context = LocalContext.current
     val activity = context as? MainActivity
     var fullscreen by remember { mutableStateOf(false) }
+    var qualityDialog by remember { mutableStateOf(false) }
+    if (qualityDialog) QualityDialog { qualityDialog = false }
 
     DisposableEffect(Unit) {
         activity?.watchVisible = true
@@ -148,48 +150,71 @@ fun WatchScreen() {
 
     if (pip || fullscreen) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlayerSurface(Modifier.fillMaxSize(), showControls = !pip, onFullscreen = { fullscreen = it })
+            PlayerSurface(Modifier.fillMaxSize(), showControls = !pip, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
         }
         return
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.background(Color.Black).statusBarsPadding()) {
-            PlayerSurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, onFullscreen = { fullscreen = it })
+            PlayerSurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
         }
         val cur = now
         when {
             cur == null -> EmptyState(Icons.Outlined.VideocamOff, "Nothing playing", "Pick a video to start watching.")
             cur.error != null && cur.info == null -> ErrorState(cur.error) { PlayerManager.reload() }
-            else -> WatchDetails()
+            else -> WatchDetails(onQuality = { qualityDialog = true })
         }
     }
 }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscreen: (Boolean) -> Unit) {
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                player = PlayerManager.player
-                setShowSubtitleButton(true)
-                setShowNextButton(true)
-                setShowPreviousButton(true)
-                setFullscreenButtonClickListener { onFullscreen(it) }
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                setBackgroundColor(android.graphics.Color.BLACK)
-                keepScreenOn = true
+private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit) {
+    var controlsVisible by remember { mutableStateOf(true) }
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
+    Box(modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    player = PlayerManager.player
+                    setShowSubtitleButton(true)
+                    setShowNextButton(true)
+                    setShowPreviousButton(true)
+                    setFullscreenButtonClickListener { onFullscreen(it) }
+                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controlsVisible = v == android.view.View.VISIBLE })
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    keepScreenOn = true
+                }
+            },
+            update = { view ->
+                if (view.player !== PlayerManager.player) view.player = PlayerManager.player
+                view.useController = showControls
+            },
+            onRelease = { it.player = null },
+        )
+        // Quality button in the player's top-right corner, shown together with the controls.
+        val cur = now
+        if (showControls && controlsVisible && cur != null && cur.qualities.isNotEmpty()) {
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(onClick = onQuality)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.HighQuality, "Video quality", tint = Color.White, modifier = Modifier.size(18.dp))
+                Text(
+                    if (cur.quality > 0) " ${cur.quality}p" else " Auto",
+                    color = Color.White, style = MaterialTheme.typography.labelLarge,
+                )
             }
-        },
-        update = { view ->
-            if (view.player !== PlayerManager.player) view.player = PlayerManager.player
-            view.useController = showControls
-        },
-        onRelease = { it.player = null },
-    )
+        }
+    }
 }
 
 @Composable
@@ -215,7 +240,7 @@ private fun FullscreenEffect(fullscreen: Boolean) {
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WatchDetails() {
+private fun WatchDetails(onQuality: () -> Unit) {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
     val cur = now ?: return
     val v = cur.video
@@ -229,7 +254,6 @@ private fun WatchDetails() {
     var descOpen by remember(v.id) { mutableStateOf(false) }
     var commentsOpen by remember(v.id) { mutableStateOf(false) }
     var playlistDialog by remember { mutableStateOf(false) }
-    var qualityDialog by remember { mutableStateOf(false) }
     var votes by remember(v.id) { mutableStateOf<Votes?>(null) }
     val listState = rememberLazyListState()
 
@@ -286,8 +310,8 @@ private fun WatchDetails() {
                 if (settings.dislikes) item { Chip(Icons.Filled.ThumbDown, votes?.let { Fmt.count(it.dislikes) } ?: "…") { snackbar("Estimated by Return YouTube Dislike") } }
                 item { Chip(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { playlistDialog = true } }
                 item { Chip(Icons.Default.Share, "Share") { shareVideo(context, v, PlayerManager.player.currentPosition / 1000) } }
-                item { Chip(if (settings.captions) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaption, "Captions", selected = settings.captions) { PlayerManager.setCaptions(!settings.captions) } }
-                item { Chip(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto") { qualityDialog = true } }
+                item { Chip(if (settings.captions) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaption, "CC English", selected = settings.captions) { PlayerManager.setCaptions(!settings.captions) } }
+                item { Chip(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto") { onQuality() } }
                 item { SleepTimerChip() }
                 item {
                     var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
@@ -383,7 +407,6 @@ private fun WatchDetails() {
     }
 
     if (playlistDialog) SaveToPlaylistDialog(v) { playlistDialog = false }
-    if (qualityDialog) QualityDialog { qualityDialog = false }
     if (commentsOpen) {
         ModalBottomSheet(onDismissRequest = { commentsOpen = false }) { CommentsSheet(v.id) }
     }

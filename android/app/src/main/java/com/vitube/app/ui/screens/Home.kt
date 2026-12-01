@@ -97,6 +97,9 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
  * A shuffled mix of videos from subscribed channels: channels take turns so one prolific
  * channel can't fill the page, watched videos are left out, and every shuffle is different.
  */
+/** Vertical uploads that aren't marked as Shorts usually say so in the title. */
+fun isVertical(v: Video) = Regex("""(?i)#shorts?\b|#vertical""").containsMatchIn(v.title)
+
 fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): List<Video> {
     val rnd = kotlin.random.Random(seed)
     val byChannel = videos.filter { !it.isShort && !watched(it.id) }
@@ -141,9 +144,6 @@ fun HomeScreen() {
             return@Column
         }
         if (progress < 1f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-        val continueWatching = lib.history.map { it.video }.filter { v ->
-            lib.progress[v.id]?.let { p -> p.durationMs > 60_000 && p.positionMs > p.durationMs * 0.03 && p.positionMs < p.durationMs * 0.92 } == true
-        }.take(16)
         PullToRefreshBox(isRefreshing = progress < 1f, onRefresh = { reshuffle(); scope.launch { Feed.load(lib.subscriptions, force = true) } }) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 item {
@@ -154,8 +154,8 @@ fun HomeScreen() {
                     }
                 }
                 val all = filter((feed ?: emptyList()).map { Item.V(it) }).map { (it as Item.V).video }
-                val shorts = all.filter { it.isShort }
-                val regular = all.filterNot { it.isShort }
+                // Home shows landscape videos only: no Shorts or other vertical videos.
+                val regular = all.filterNot { it.isShort || isVertical(it) }
                 val videos = when (chip) {
                     "foryou" -> forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }
                     "today" -> regular.filter { Feed.isRecent(it, 24) }
@@ -163,7 +163,6 @@ fun HomeScreen() {
                     "live" -> regular.filter { it.isLive }
                     else -> regular
                 }
-                if (chip == "foryou" && continueWatching.isNotEmpty()) item { VideoShelf("Continue watching", continueWatching) }
                 if (feed == null && error == null) item { Loading() }
                 error?.let { e -> item { ErrorState(e) { scope.launch { Feed.load(lib.subscriptions, true) } } } }
                 if (feed != null && videos.isEmpty()) item { EmptyState(Icons.Outlined.Subscriptions, "Nothing here", "No videos match this filter.") }
@@ -176,7 +175,6 @@ fun HomeScreen() {
                     }
                 }
                 items(videos.take(10), key = { "f" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
-                if (chip == "foryou" && shorts.isNotEmpty() && !settings.hideShorts) item { VideoShelf("Shorts", shorts.shuffled(kotlin.random.Random(seed)).take(20)) }
                 items(videos.drop(10).take(150), key = { "g" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
             }
         }
@@ -218,7 +216,6 @@ private fun Welcome() {
                 }
             }
         }
-        if (lib.history.isNotEmpty()) item { VideoShelf("Continue watching", lib.history.map { it.video }.take(12)) }
         item { SectionHeader("Trending in music") }
         when {
             music != null -> items(music!!.take(30), key = { it.id }) { VideoRow(it, music!!, "Trending music") }

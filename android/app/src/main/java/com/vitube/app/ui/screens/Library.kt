@@ -66,6 +66,11 @@ fun LibraryScreen() {
                     }
                 }
             }
+            // Videos started but not finished, newest first.
+            val continueWatching = lib.history.map { it.video }.filter { v ->
+                lib.progress[v.id]?.let { p -> p.durationMs > 60_000 && p.positionMs > p.durationMs * 0.03 && p.positionMs < p.durationMs * 0.92 } == true
+            }.take(20)
+            if (continueWatching.isNotEmpty()) item { VideoShelf("Continue watching", continueWatching) }
             item { VideoShelf("History", lib.history.map { it.video }.take(15)) { nav.go("history") } }
             item { Entry(Icons.Default.History, "History", "${lib.history.size} videos") { nav.go("history") } }
             item { Entry(Icons.Default.WatchLater, "Watch later", "${lib.watchLater.size} videos") { nav.playlist("WL") } }
