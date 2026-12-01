@@ -17,6 +17,33 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 val VideoStream.shortSide get() = if (width > 0 && height > 0) minOf(width, height) else height
 
 object DashBuilder {
+    /** Special quality value: 1080p using the highest-bitrate encoding the phone decodes in hardware. */
+    const val ENHANCED_1080 = 1081
+
+    /** Video codecs this phone can decode in hardware (cached). Falls back to "any decoder" before Android 10. */
+    private val hardwareMimes: Set<String> by lazy {
+        runCatching {
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder && (android.os.Build.VERSION.SDK_INT < 29 || it.isHardwareAccelerated) }
+                .flatMap { it.supportedTypes.map { t -> t.lowercase() } }.toSet()
+        }.getOrDefault(setOf("video/avc"))
+    }
+
+    private fun decodable(codec: String?): Boolean {
+        val c = codec.orEmpty()
+        val mime = when {
+            c.startsWith("avc1") -> "video/avc"
+            c.startsWith("vp09") || c.startsWith("vp9") -> "video/x-vnd.on2.vp9"
+            c.startsWith("av01") -> "video/av01"
+            else -> return false
+        }
+        return mime in hardwareMimes
+    }
+
+    /** The best-looking 1080p stream: highest bitrate among codecs decoded in hardware. */
+    fun enhanced1080(info: StreamInfo): VideoStream? =
+        info.videoOnlyStreams.filter { it.usable() && it.shortSide == 1080 && decodable(it.codec) }.maxByOrNull { it.bitrate }
+
 
 
     /** All video qualities offered for this video, highest first (e.g. 2160, 1440, 1080, 720 …). */
@@ -52,7 +79,8 @@ object DashBuilder {
         .firstOrNull()
 
     fun build(info: StreamInfo, codec: Codec, audioOnly: Boolean, maxQuality: Int = Int.MAX_VALUE): String? {
-        val videos = if (audioOnly) emptyList() else byCodec(info.videoOnlyStreams.filter { it.usable() }, codec).let { list ->
+        val enhanced = if (maxQuality == ENHANCED_1080 && !audioOnly) enhanced1080(info) else null
+        val videos = if (audioOnly) emptyList() else if (enhanced != null) listOf(enhanced) else byCodec(info.videoOnlyStreams.filter { it.usable() }, codec).let { list ->
             // Keep only qualities up to the selected one (or the lowest if none qualifies).
             list.filter { it.shortSide <= maxQuality }.ifEmpty { list.filter { it.shortSide == list.minOf { s -> s.shortSide } } }
         }

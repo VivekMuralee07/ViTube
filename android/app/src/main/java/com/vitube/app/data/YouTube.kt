@@ -245,8 +245,27 @@ object YouTube {
     suspend fun resolveChannel(input: String): Channel = channel(input.trim()).channel
 
     // ───────── playlists ─────────
+    /** Mixes ("RD…") are opened through a watch URL; normal playlists through /playlist. */
+    private fun playlistUrl(id: String) =
+        if (id.startsWith("RD") && id.length >= 13) "https://www.youtube.com/watch?v=${id.takeLast(11)}&list=$id"
+        else "https://www.youtube.com/playlist?list=$id"
+
+    /** "Radio" for a song: YouTube's automatic mix of similar music. */
+    suspend fun radio(videoId: String, limit: Int = 40): List<Video> = withContext(Dispatchers.IO) {
+        val url = "https://www.youtube.com/watch?v=$videoId&list=RD$videoId"
+        val info = PlaylistInfo.getInfo(service, url)
+        val out = info.relatedItems.mapNotNull { it.toVideo() }.toMutableList()
+        var page = info.nextPage
+        while (out.size < limit && Page.isValid(page)) {
+            val more = PlaylistInfo.getMoreItems(service, url, page)
+            out += more.items.mapNotNull { it.toVideo() }
+            page = more.nextPage
+        }
+        out.distinctBy { it.id }.take(limit)
+    }
+
     suspend fun playlist(id: String): Triple<PlaylistRef, String, Paged<Video>> = withContext(Dispatchers.IO) {
-        val url = "https://www.youtube.com/playlist?list=$id"
+        val url = playlistUrl(id)
         val info = PlaylistInfo.getInfo(service, url)
         val ref = PlaylistRef(id, info.name, bestImage(info.thumbnails, 720), info.uploaderName.orEmpty(), info.streamCount)
         Triple(ref, htmlToText(info.description.content()), Paged(info.relatedItems.mapNotNull { it.toVideo() }, playlistNext(url, info.nextPage)))

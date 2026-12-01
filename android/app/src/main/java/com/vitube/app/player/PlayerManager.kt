@@ -269,21 +269,31 @@ object PlayerManager {
         player.repeatMode = Player.REPEAT_MODE_OFF
     }
 
-    fun playQueue(list: List<Video>, index: Int, title: String?) {
+    fun playQueue(list: List<Video>, index: Int, title: String?, audioOnly: Boolean = false) {
         if (list.isEmpty()) return
-        play(list[index.coerceIn(list.indices)], list, title)
+        play(list[index.coerceIn(list.indices)], list, title, audioOnly = audioOnly)
+    }
+
+    /** Song radio: YouTube's mix of similar music, played as audio. */
+    fun startRadio(seed: Video) {
+        _messages.tryEmit("Starting radio for “${seed.title}”…")
+        scope.launch {
+            val list = runCatching { YouTube.radio(seed.id) }.getOrDefault(emptyList())
+            val queue = (listOf(seed) + list.filterNot { it.id == seed.id }).distinctBy { it.id }
+            play(seed, queue, "Radio · ${seed.title}", audioOnly = true)
+        }
     }
 
     fun next() {
         val n = nextVideo() ?: return
         val cur = _now.value
-        play(n, cur?.queue.orEmpty().ifEmpty { emptyList() }, cur?.queueTitle)
+        play(n, cur?.queue.orEmpty(), cur?.queueTitle, audioOnly = cur?.audioOnly == true)
     }
 
     fun previous() {
         if (player.currentPosition > 5000) return player.seekTo(0)
         val cur = _now.value ?: return
-        if (cur.queueIndex > 0) play(cur.queue[cur.queueIndex - 1], cur.queue, cur.queueTitle)
+        if (cur.queueIndex > 0) play(cur.queue[cur.queueIndex - 1], cur.queue, cur.queueTitle, audioOnly = cur.audioOnly)
         else player.seekTo(0)
     }
 
@@ -333,7 +343,7 @@ object PlayerManager {
                 val qualities = DashBuilder.qualities(info)
                 val wanted = sessionQuality ?: settings.maxQuality
                 // Fixed quality: the best stream not above the wanted one (or the lowest available).
-                val quality = if (wanted <= 0) 0 else qualities.firstOrNull { it <= wanted } ?: qualities.lastOrNull() ?: 0
+                val quality = resolveQuality(wanted, qualities, info)
                 _now.value = _now.value?.copy(qualities = qualities, quality = quality)
                 val audioOnly = base.audioOnly
                 val (source, kind) = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, audioOnly, quality) }
@@ -377,6 +387,22 @@ object PlayerManager {
             .build()
     }
 
+    /** Picks the stream quality to use for a wanted setting (0 = Auto, ENHANCED_1080 = 1080p Enhanced). */
+    private fun resolveQuality(wanted: Int, qualities: List<Int>, info: StreamInfo): Int = when {
+        wanted <= 0 -> 0
+        wanted == DashBuilder.ENHANCED_1080 && DashBuilder.enhanced1080(info) != null -> DashBuilder.ENHANCED_1080
+        else -> {
+            val cap = if (wanted == DashBuilder.ENHANCED_1080) 1080 else wanted
+            qualities.firstOrNull { it <= cap } ?: qualities.lastOrNull() ?: 0
+        }
+    }
+
+    fun qualityLabel(q: Int) = when (q) {
+        0 -> "Auto"
+        DashBuilder.ENHANCED_1080 -> "1080p Enhanced"
+        else -> "${q}p"
+    }
+
     /** Switch quality (0 = Auto) and keep playing from the same position. */
     fun setQuality(quality: Int) {
         sessionQuality = quality
@@ -385,7 +411,7 @@ object PlayerManager {
         val pos = player.currentPosition
         val playing = player.playWhenReady
         scope.launch {
-            val q = if (quality <= 0) 0 else cur.qualities.firstOrNull { it <= quality } ?: quality
+            val q = resolveQuality(quality, cur.qualities, info)
             _now.value = _now.value?.copy(quality = q)
             val (source, kind) = withContext(Dispatchers.Default) { buildSource(info, cur.video, app.settings.value.codec, cur.audioOnly, q) } ?: return@launch
             _now.value = _now.value?.copy(sourceKind = kind)
@@ -393,7 +419,7 @@ object PlayerManager {
             applyTrackPreferences(forceHighest = q > 0)
             player.prepare()
             player.playWhenReady = playing
-            _messages.tryEmit(if (q > 0) "Quality: ${q}p" else "Quality: Auto")
+            _messages.tryEmit(qualityLabel(q).let { "Quality: $it" })
         }
     }
 
@@ -421,7 +447,7 @@ object PlayerManager {
         if (video.isLive && !info.hlsUrl.isNullOrBlank()) {
             return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()) to "HLS (live)"
         }
-        val maxHeight = if (quality > 0) quality else Int.MAX_VALUE
+        val maxHeight = if (quality > 0) quality else Int.MAX_VALUE  // ENHANCED_1080 is passed through to DashBuilder
         // Normal videos → locally generated DASH manifest with every allowed quality
         DashBuilder.build(info, codec, audioOnly, maxHeight)?.let { xml ->
             val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
@@ -434,7 +460,7 @@ object PlayerManager {
             }
         }
         // No index data for DASH: play the separate video and audio files side by side.
-        val target = if (quality > 0) quality else 1080
+        val target = if (quality == DashBuilder.ENHANCED_1080) 1080 else if (quality > 0) quality else 1080
         DashBuilder.pickVideo(info, codec, target)?.let { v ->
             DashBuilder.pickAudio(info)?.let { a ->
                 val f = ProgressiveMediaSource.Factory(ds)
@@ -520,6 +546,7 @@ object PlayerManager {
         val cur = _now.value ?: return
         recordedHistory = true
         app.library.addHistory(cur.video, app.settings.value.pauseHistory)
+        if (cur.audioOnly) app.library.addMusicHistory(cur.video, app.settings.value.pauseHistory)
     }
 
     private fun onEnded() {
@@ -533,7 +560,7 @@ object PlayerManager {
         if (app.settings.value.autoplay || cur.queue.isNotEmpty()) {
             nextVideo()?.let { next ->
                 _messages.tryEmit("Up next: ${next.title}")
-                play(next, cur.queue, cur.queueTitle)
+                play(next, cur.queue, cur.queueTitle, audioOnly = cur.audioOnly)
             }
         }
     }

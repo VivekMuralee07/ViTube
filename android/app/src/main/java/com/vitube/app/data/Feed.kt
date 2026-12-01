@@ -149,3 +149,56 @@ object Discover {
         }
     }
 }
+
+/**
+ * Music recommendations, like YouTube Music's "Quick picks": radio mixes of songs you played
+ * recently plus more from your most-played artists. Falls back to mixes of trending songs.
+ */
+object MusicRecs {
+    private val _items = MutableStateFlow<List<Video>>(emptyList())
+    val items: StateFlow<List<Video>> = _items
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading
+    private var key = ""
+    private val lock = Mutex()
+
+    suspend fun load(history: List<Video>, trending: List<Video>, force: Boolean = false) = lock.withLock {
+        val seeds = history.take(15).shuffled().take(3).ifEmpty { trending.take(10).shuffled().take(2) }
+        if (seeds.isEmpty()) return@withLock
+        val k = history.take(5).joinToString { it.id }
+        if (!force && k == key && _items.value.isNotEmpty()) return@withLock
+        _loading.value = true
+        try {
+            val artists = history.take(40).map { it.channelName.removeSuffix(" - Topic").trim() }.filter { it.isNotBlank() }
+                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(4).shuffled().take(2)
+            val played = history.map { it.id }.toSet()
+            val buckets = kotlinx.coroutines.coroutineScope {
+                val jobs = seeds.map { s -> async { runCatching { YouTube.radio(s.id, 25).drop(1) }.getOrDefault(emptyList()) } } +
+                    artists.map { a ->
+                        async {
+                            runCatching { YouTube.musicSearch(a).items.filterIsInstance<Item.V>().map { it.video }.take(10) }.getOrDefault(emptyList())
+                        }
+                    }
+                jobs.map { it.await() }
+            }
+            val mixed = mutableListOf<Video>()
+            var i = 0
+            while (buckets.any { it.size > i }) {
+                buckets.forEach { b -> b.getOrNull(i)?.let { mixed += it } }
+                i++
+            }
+            // Mostly songs you haven't played, at most 3 per artist.
+            val perArtist = mutableMapOf<String, Int>()
+            val result = mixed.distinctBy { it.id }
+                .sortedBy { if (it.id in played) 1 else 0 }
+                .filter { v -> val n = perArtist.getOrDefault(v.channelName, 0); perArtist[v.channelName] = n + 1; n < 3 && !v.isLive }
+                .take(40)
+            if (result.isNotEmpty()) {
+                _items.value = result
+                key = k
+            }
+        } finally {
+            _loading.value = false
+        }
+    }
+}

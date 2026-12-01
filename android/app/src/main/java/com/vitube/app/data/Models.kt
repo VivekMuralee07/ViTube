@@ -80,6 +80,8 @@ data class LocalPlaylist(
     val videos: List<Video> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    /** Music playlist: lives in the Music tab and plays as audio. */
+    val music: Boolean = false,
 )
 
 data class Chapter(val title: String, val startSec: Int, val thumbnail: String?)

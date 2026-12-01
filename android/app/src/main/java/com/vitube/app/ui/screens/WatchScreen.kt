@@ -285,7 +285,7 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
                     }
                 }
                 if (cur != null && cur.qualities.isNotEmpty() && !cur.audioOnly) {
-                    OverlayButton(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto", onClick = onQuality)
+                    OverlayButton(Icons.Default.HighQuality, PlayerManager.qualityLabel(cur.quality).replace(" Enhanced", "+"), onClick = onQuality)
                 }
                 Box {
                     OverlayButton(Icons.Default.MoreVert, null) { menuOpen = true }
@@ -449,7 +449,7 @@ private fun WatchDetails(onQuality: () -> Unit) {
                 item { Chip(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { playlistDialog = true } }
                 item { Chip(Icons.Default.Share, "Share") { shareVideo(context, v, PlayerManager.player.currentPosition / 1000) } }
                 item { Chip(if (settings.captions) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaption, "CC English", selected = settings.captions) { PlayerManager.setCaptions(!settings.captions) } }
-                item { Chip(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto") { onQuality() } }
+                item { Chip(Icons.Default.HighQuality, PlayerManager.qualityLabel(cur.quality).replace(" Enhanced", "+")) { onQuality() } }
                 item { SleepTimerChip() }
                 item {
                     var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
@@ -599,6 +599,12 @@ private fun QualityDialog(onDismiss: () -> Unit) {
                     PlayerManager.setQuality(0); onDismiss()
                 }
                 qualities.forEach { q ->
+                    if (q == 1080 && now?.info?.let { com.vitube.app.player.DashBuilder.enhanced1080(it) } != null) {
+                        QualityOption(
+                            "1080p Enhanced", "Highest-bitrate 1080p your phone decodes in hardware, never drops",
+                            current == com.vitube.app.player.DashBuilder.ENHANCED_1080,
+                        ) { PlayerManager.setQuality(com.vitube.app.player.DashBuilder.ENHANCED_1080); onDismiss() }
+                    }
                     QualityOption("${q}p" + qualityTag(q), null, current == q) { PlayerManager.setQuality(q); onDismiss() }
                 }
                 if (qualities.isEmpty()) Text("Qualities appear once the video has loaded.")
