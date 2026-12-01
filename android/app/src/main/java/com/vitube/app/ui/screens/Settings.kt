@@ -116,7 +116,7 @@ fun SettingsScreen() {
 
             item { Header("Playback") }
             item { Toggle("Autoplay next video", null, s.autoplay) { v -> set { it.copy(autoplay = v) } } }
-            item { Choice("Default video quality", listOf(0 to "Auto (adapts to connection)") + listOf(2160, 1440, 1080, 720, 480, 360).map { it to "${it}p" }, s.maxQuality) { q -> set { it.copy(maxQuality = q) } } }
+            item { Choice("Default video quality", listOf(0 to "Auto (adapts to connection)") + listOf(2160, 1440).map { it to "${it}p" } + listOf(1081 to "1080p Enhanced (highest bitrate)") + listOf(1080, 720, 480, 360).map { it to "${it}p" }, s.maxQuality) { q -> set { it.copy(maxQuality = q) } } }
             item { Toggle("High-resolution thumbnails", "Up to 1280×720, YouTube's largest. Turn off to save data.", s.hqThumbnails) { v -> set { it.copy(hqThumbnails = v) } } }
             item { Choice("Preferred codec", Codec.entries.map { it to it.label }, s.codec) { c -> set { it.copy(codec = c) } } }
             item { Choice("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { it to "${it}×" }, s.speed) { v -> set { it.copy(speed = v) } } }

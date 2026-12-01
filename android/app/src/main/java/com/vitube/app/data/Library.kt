@@ -30,6 +30,8 @@ data class LibraryData(
     val savedPlaylists: List<PlaylistRef> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val hiddenVideos: List<String> = emptyList(),
+    /** Songs played from the Music tab, newest first (drives music recommendations). */
+    val musicHistory: List<Video> = emptyList(),
     /** Taste profiles: each keeps its own history, resume positions, searches and hidden videos. */
     val profiles: List<Profile> = listOf(Profile("default", "Me")),
     val activeProfile: String = "default",
@@ -155,11 +157,17 @@ class Library(context: Context) {
         val lk = d.liked.map { it.id }.toMutableSet()
         d.copy(watchLater = d.watchLater + watchLater.filter { wl.add(it.id) }, liked = d.liked + liked.filter { lk.add(it.id) })
     }
+    fun addMusicHistory(v: Video, paused: Boolean) {
+        if (paused) return
+        edit { d -> d.copy(musicHistory = (listOf(v) + d.musicHistory.filterNot { it.id == v.id }).take(300)) }
+    }
+    fun clearMusicHistory() = edit { it.copy(musicHistory = emptyList()) }
+
     fun hideVideo(id: String) = edit { d -> d.copy(hiddenVideos = (listOf(id) + d.hiddenVideos).distinct().take(5000)) }
 
     // ───────── local playlists ─────────
-    fun createPlaylist(title: String, videos: List<Video> = emptyList(), description: String = ""): LocalPlaylist {
-        val pl = LocalPlaylist(id = "local-" + UUID.randomUUID().toString().take(8), title = title.ifBlank { "Untitled playlist" }, description = description, videos = videos)
+    fun createPlaylist(title: String, videos: List<Video> = emptyList(), description: String = "", music: Boolean = false): LocalPlaylist {
+        val pl = LocalPlaylist(id = "local-" + UUID.randomUUID().toString().take(8), title = title.ifBlank { "Untitled playlist" }, description = description, videos = videos, music = music)
         edit { d -> d.copy(playlists = listOf(pl) + d.playlists) }
         return pl
     }
