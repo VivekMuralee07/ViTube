@@ -20,12 +20,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -115,8 +119,9 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val TABS = listOf(
     Tab("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+    Tab("shorts", "Shorts", Icons.Outlined.Bolt, Icons.Filled.Bolt),
     Tab("subscriptions", "Subscriptions", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
-    Tab("explore", "Explore", Icons.Outlined.Explore, Icons.Filled.Explore),
+    Tab("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     Tab("library", "Library", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
 )
 
@@ -148,7 +153,7 @@ fun ViTubeAppUi(inPip: Boolean) {
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (!onWatch && !inPip) Column {
-                    MiniPlayer(onExpand = { nav.watch() })
+                    if (route != "shorts") MiniPlayer(onExpand = { nav.watch() })
                     NavigationBar {
                         TABS.forEach { t ->
                             val sel = route == t.route
@@ -178,6 +183,8 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("subscriptions") { SubscriptionsScreen() }
                 composable("explore") { ExploreScreen() }
                 composable("library") { LibraryScreen() }
+                composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
+                composable("music") { com.vitube.app.ui.screens.MusicScreen() }
                 composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
                 composable("watch") { WatchScreen() }
                 composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }

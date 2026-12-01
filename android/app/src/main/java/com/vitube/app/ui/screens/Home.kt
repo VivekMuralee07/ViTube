@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material3.Button
@@ -137,8 +139,8 @@ fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): Lis
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen() {
+    val nav = LocalNav.current
     val lib by app.library.state.collectAsStateWithLifecycle()
-    val settings by app.settings.state.collectAsStateWithLifecycle()
     val feed by Feed.items.collectAsStateWithLifecycle()
     val progress by Feed.progress.collectAsStateWithLifecycle()
     val error by Feed.error.collectAsStateWithLifecycle()
@@ -177,9 +179,18 @@ fun HomeScreen() {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("foryou" to "For you", "latest" to "Latest", "today" to "Today", "unwatched" to "Unwatched", "live" to "Live")) { (id, label) ->
-                            FilterChip(selected = chip == id, onClick = { if (chip == id && id == "foryou") { reshuffle() } else { chip = id } }, label = { Text(label) })
+                        items(listOf("foryou" to "All", "discover" to "Discover", "latest" to "Subscriptions", "live" to "Live", "today" to "Today", "unwatched" to "Unwatched")) { (id, label) ->
+                            FilterChip(
+                                selected = chip == id,
+                                onClick = { if (chip == id && id == "foryou") { reshuffle() } else { chip = id } },
+                                label = { Text(label) },
+                                leadingIcon = if (id == "discover") { { Icon(Icons.Outlined.Explore, null, Modifier.size(18.dp)) } } else null,
+                                shape = RoundedCornerShape(10.dp),
+                            )
                         }
+                        item { FilterChip(selected = false, onClick = { nav.go("explore") }, label = { Text("More") }, shape = RoundedCornerShape(10.dp)) }
+                        item { RegionChip() }
+                    }
                     }
                 }
                 val all = filter((feed ?: emptyList()).map { Item.V(it) }).map { (it as Item.V).video }
@@ -192,6 +203,12 @@ fun HomeScreen() {
                             .filter { it.channelId !in subscribed && !isVertical(it) && app.library.progressRatio(it.id) < 0.9f }
                         withDiscovery(forYouMix(regular, seed) { id -> app.library.progressRatio(id) > 0.9f }.ifEmpty { regular }, extra, seed)
                     }
+                    "discover" -> {
+                        val subscribed = lib.subscriptions.map { it.id }.toSet()
+                        filter(discover.map { Item.V(it) }).map { (it as Item.V).video }
+                            .filter { it.channelId !in subscribed && !isVertical(it) }
+                            .shuffled(kotlin.random.Random(seed))
+                    }
                     "today" -> regular.filter { Feed.isRecent(it, 24) }
                     "unwatched" -> regular.filter { app.library.progressRatio(it.id) < 0.05f }
                     "live" -> regular.filter { it.isLive }
@@ -202,7 +219,7 @@ fun HomeScreen() {
                 if (feed != null && videos.isEmpty()) item { EmptyState(Icons.Outlined.Subscriptions, "Nothing here", "No videos match this filter.") }
                 if (videos.isNotEmpty()) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { SectionHeader(if (chip == "foryou") "For you" else "Latest from your subscriptions") }
+                        Column(Modifier.weight(1f)) { SectionHeader(when (chip) { "foryou" -> "For you"; "discover" -> "Discover new channels"; else -> "Latest from your subscriptions" }) }
                         if (chip == "foryou") IconButton(onClick = { reshuffle() }, modifier = Modifier.padding(top = 6.dp, end = 8.dp)) {
                             Icon(Icons.Default.Shuffle, "Shuffle")
                         }
@@ -210,6 +227,34 @@ fun HomeScreen() {
                 }
                 items(videos.take(10), key = { "f" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
                 items(videos.drop(10).take(150), key = { "g" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
+            }
+        }
+    }
+}
+
+private val REGION_CODES = listOf("IN", "US", "GB", "CA", "AU", "AE", "SG", "DE", "FR", "JP", "KR", "BR", "MX", "ID", "PH", "NG", "ZA")
+
+/** Shows the content region (e.g. "IN") and lets you switch it. */
+@Composable
+private fun RegionChip() {
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = false, onClick = { open = true }, shape = RoundedCornerShape(10.dp),
+            leadingIcon = { Icon(Icons.Default.Public, null, Modifier.size(18.dp)) },
+            label = { Text(settings.region) },
+        )
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            REGION_CODES.forEach { code ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("$code  ·  ${java.util.Locale("", code).displayCountry}") },
+                    onClick = {
+                        open = false
+                        app.settings.update { it.copy(region = code) }
+                        YouTube.setLocale(settings.language, code)
+                    },
+                )
             }
         }
     }

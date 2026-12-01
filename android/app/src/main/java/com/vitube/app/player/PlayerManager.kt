@@ -55,6 +55,14 @@ data class NowPlaying(
     val qualities: List<Int> = emptyList(),
     /** Selected quality; 0 = automatic. */
     val quality: Int = 0,
+    /** Played as a Short (looping, normal speed) — set by the Shorts tab. */
+    val asShort: Boolean = false,
+    /** Audio only (Music tab) — no video stream is downloaded. */
+    val audioOnly: Boolean = false,
+    /** How the stream is delivered, for Stats for nerds. */
+    val sourceKind: String = "",
+    /** Set while waiting to retry after a network error. */
+    val retrying: Boolean = false,
 )
 
 /** Single app-wide player (shared by the watch screen, mini player and the media notification). */
@@ -73,6 +81,14 @@ object PlayerManager {
         private set
 
     private var loadJob: Job? = null
+    private var retries = 0
+    private const val MAX_RETRIES = 8
+    private val NETWORK_ERRORS = setOf(
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT,
+    )
     private var tickJob: Job? = null
     private val skipped = mutableSetOf<String>()
     private var recordedHistory = false
@@ -96,6 +112,8 @@ object PlayerManager {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    retries = 0
+                    _now.value?.takeIf { it.retrying }?.let { _now.value = it.copy(retrying = false) }
                     recordHistory()
                     startTicker()
                 } else saveProgress()
@@ -103,29 +121,54 @@ object PlayerManager {
 
             override fun onPlayerError(error: PlaybackException) {
                 val cur = _now.value ?: return
-                // Stream URLs expire after a few hours: refetch once, then report.
-                if (error.errorCode in listOf(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) && cur.info != null) {
+                val network = error.errorCode in NETWORK_ERRORS
+                val expired = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                if ((network || expired) && retries < MAX_RETRIES) {
+                    // Keep trying until it plays again: wait a little longer each time.
+                    retries++
                     val pos = player.currentPosition
-                    _now.value = cur.copy(info = null)
-                    load(cur.video, pos, force = true)
+                    _now.value = cur.copy(retrying = true)
+                    _messages.tryEmit(if (network) "Connection lost, retrying…" else "Refreshing the stream…")
+                    scope.launch {
+                        delay(minOf(30_000L, 1_000L shl retries))
+                        val now = _now.value ?: return@launch
+                        if (now.video.id != cur.video.id) return@launch
+                        load(cur.video, pos, force = expired || retries > 2, keepRetries = true)
+                    }
                 } else {
-                    _now.value = cur.copy(error = error.localizedMessage ?: "Playback error", loading = false)
+                    _now.value = cur.copy(error = error.localizedMessage ?: "Playback error", loading = false, retrying = false)
                 }
             }
         })
     }
 
     // ───────── public API ─────────
-    fun play(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, startMs: Long? = null) {
-        if (_now.value?.video?.id == video.id && _now.value?.error == null) {
+    fun play(
+        video: Video,
+        queue: List<Video> = emptyList(),
+        queueTitle: String? = null,
+        startMs: Long? = null,
+        asShort: Boolean = false,
+        audioOnly: Boolean = false,
+    ) {
+        val cur = _now.value
+        if (cur?.video?.id == video.id && cur.error == null && cur.audioOnly == audioOnly) {
             startMs?.let { player.seekTo(it) }
             player.play()
             return
         }
         saveProgress()
+        retries = 0
         val idx = queue.indexOfFirst { it.id == video.id }
-        _now.value = NowPlaying(video, queue = queue, queueTitle = queueTitle, queueIndex = idx)
+        _now.value = NowPlaying(video, queue = queue, queueTitle = queueTitle, queueIndex = idx, asShort = asShort, audioOnly = audioOnly)
         load(video, startMs)
+    }
+
+    /** Keep playing the current Short as a normal video (Shorts tab → watch page). */
+    fun leaveShortsMode() {
+        val cur = _now.value ?: return
+        _now.value = cur.copy(asShort = false, video = cur.video.copy(isShort = false))
+        player.repeatMode = Player.REPEAT_MODE_OFF
     }
 
     fun playQueue(list: List<Video>, index: Int, title: String?) {
@@ -170,16 +213,17 @@ object PlayerManager {
     }
 
     // ───────── loading ─────────
-    private fun load(video: Video, startMs: Long?, force: Boolean = false) {
+    private fun load(video: Video, startMs: Long?, force: Boolean = false, keepRetries: Boolean = false) {
         loadJob?.cancel()
+        if (!keepRetries) retries = 0
         skipped.clear()
         recordedHistory = false
         loadJob = scope.launch {
             val settings = app.settings.value
             try {
                 val info = YouTube.stream(video.id, force)
-                val full = info.toVideo()
                 val base = _now.value ?: NowPlaying(video)
+                val full = info.toVideo().let { if (base.asShort) it.copy(isShort = true) else it }
                 _now.value = base.copy(
                     video = full,
                     info = info,
@@ -193,8 +237,10 @@ object PlayerManager {
                 // Fixed quality: the best stream not above the wanted one (or the lowest available).
                 val quality = if (wanted <= 0) 0 else qualities.firstOrNull { it <= wanted } ?: qualities.lastOrNull() ?: 0
                 _now.value = _now.value?.copy(qualities = qualities, quality = quality)
-                val source = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, false, quality) }
+                val audioOnly = base.audioOnly
+                val (source, kind) = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, audioOnly, quality) }
                     ?: error("No playable stream found")
+                _now.value = _now.value?.copy(sourceKind = kind)
                 var start = startMs ?: 0L
                 if (startMs == null && settings.resume && !full.isShort) {
                     app.library.data.progress[video.id]?.let { p ->
@@ -243,7 +289,8 @@ object PlayerManager {
         scope.launch {
             val q = if (quality <= 0) 0 else cur.qualities.firstOrNull { it <= quality } ?: quality
             _now.value = _now.value?.copy(quality = q)
-            val source = withContext(Dispatchers.Default) { buildSource(info, cur.video, app.settings.value.codec, false, q) } ?: return@launch
+            val (source, kind) = withContext(Dispatchers.Default) { buildSource(info, cur.video, app.settings.value.codec, cur.audioOnly, q) } ?: return@launch
+            _now.value = _now.value?.copy(sourceKind = kind)
             player.setMediaSource(source, pos)
             applyTrackPreferences(forceHighest = q > 0)
             player.prepare()
@@ -260,7 +307,7 @@ object PlayerManager {
             .build()
     }
 
-    private fun buildSource(info: StreamInfo, video: Video, codec: com.vitube.app.data.Codec, audioOnly: Boolean, quality: Int): MediaSource? {
+    private fun buildSource(info: StreamInfo, video: Video, codec: com.vitube.app.data.Codec, audioOnly: Boolean, quality: Int): Pair<MediaSource, String>? {
         val ds = YouTubeDataSource.factory()
         val item = MediaItem.Builder()
             .setMediaId(video.id)
@@ -274,13 +321,19 @@ object PlayerManager {
             )
         // Live streams → HLS
         if (video.isLive && !info.hlsUrl.isNullOrBlank()) {
-            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()) to "HLS (live)"
         }
         val maxHeight = if (quality > 0) quality else Int.MAX_VALUE
         // Normal videos → locally generated DASH manifest with every allowed quality
         DashBuilder.build(info, codec, audioOnly, maxHeight)?.let { xml ->
             val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
-            return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
+            return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build()) to
+                (if (audioOnly) "DASH (audio only, built on device)" else "DASH (built on device)")
+        }
+        if (audioOnly) {
+            DashBuilder.pickAudio(info)?.let { a ->
+                return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(a.content).build()) to "Progressive audio"
+            }
         }
         // No index data for DASH: play the separate video and audio files side by side.
         val target = if (quality > 0) quality else 1080
@@ -292,18 +345,18 @@ object PlayerManager {
                     f.createMediaSource(item.setUri(v.content).build()),
                     f.createMediaSource(MediaItem.fromUri(a.content)),
                     *subtitles.toTypedArray(),
-                )
+                ) to "Separate video + audio files"
             }
         }
         if (!info.dashMpdUrl.isNullOrBlank()) {
-            return DashMediaSource.Factory(ds).createMediaSource(item.setUri(info.dashMpdUrl).setMimeType(MimeTypes.APPLICATION_MPD).build())
+            return DashMediaSource.Factory(ds).createMediaSource(item.setUri(info.dashMpdUrl).setMimeType(MimeTypes.APPLICATION_MPD).build()) to "DASH (YouTube)"
         }
         if (!info.hlsUrl.isNullOrBlank()) {
-            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+            return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build()) to "HLS"
         }
         // Last resort: a muxed (video+audio) progressive stream, usually 360p.
         val muxed = info.videoStreams.filter { it.isUrl }.maxByOrNull { it.height } ?: return null
-        return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(muxed.content).build())
+        return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(muxed.content).build()) to "Muxed ${muxed.resolution}"
     }
 
     /** A side-loaded WebVTT track, parsed into cues while loading (as Media3's own factory does). */
