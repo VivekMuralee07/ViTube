@@ -120,7 +120,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val TABS = listOf(
     Tab("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
     Tab("shorts", "Shorts", Icons.Outlined.Bolt, Icons.Filled.Bolt),
-    Tab("subscriptions", "Subscriptions", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
+    Tab("subscriptions", "Subscription", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
     Tab("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     Tab("library", "Library", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
 )
@@ -171,7 +171,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                                     }
                                 },
                                 icon = { Icon(if (sel) t.selected else t.icon, null) },
-                                label = { Text(t.label) },
+                                label = { Text(t.label, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
                             )
                         }
                     }
