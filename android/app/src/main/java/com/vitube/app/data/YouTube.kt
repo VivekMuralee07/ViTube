@@ -127,6 +127,21 @@ object YouTube {
         }
     }
 
+    /** YouTube Music song search (results play as audio in the Music tab). */
+    suspend fun musicSearch(query: String): Paged<Item> = withContext(Dispatchers.IO) {
+        val handler = service.searchQHFactory.fromQuery(query, listOf("music_songs"), "")
+        val info = SearchInfo.getInfo(service, handler)
+        Paged(info.relatedItems.mapNotNull { toItem(it) }, searchNext(handler, info.nextPage))
+    }
+
+    /** Shorts for the Shorts tab when the subscription feed has few. */
+    suspend fun discoverShorts(): List<Video> = withContext(Dispatchers.IO) {
+        val handler = service.searchQHFactory.fromQuery("#shorts", listOf("videos"), "")
+        SearchInfo.getInfo(service, handler).relatedItems.mapNotNull { toItem(it) }
+            .filterIsInstance<Item.V>().map { it.video }.filter { it.isShort || it.duration in 1..60 }
+            .map { it.copy(isShort = true) }
+    }
+
     // ───────── videos ─────────
     suspend fun stream(id: String, force: Boolean = false): StreamInfo = withContext(Dispatchers.IO) {
         val cached = streamCache[id]

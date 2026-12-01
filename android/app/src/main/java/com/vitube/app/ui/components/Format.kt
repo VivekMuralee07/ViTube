@@ -23,7 +23,7 @@ object Fmt {
 
     private fun trim(d: Double) = if (d >= 100 || d % 1.0 < 0.05) d.toLong().toString() else "%.1f".format(d)
 
-    fun views(n: Long) = if (n < 0) "" else "${count(n)} views"
+    fun views(n: Long) = if (n < 0) "" else "%,d views".format(n)
 
     fun ago(epochMs: Long?, fallback: String? = null): String {
         if (epochMs == null || epochMs <= 0) return fallback.orEmpty()

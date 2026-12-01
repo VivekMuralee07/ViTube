@@ -165,7 +165,7 @@ fun Video.statsLine(): String = listOf(Fmt.views(views), Fmt.ago(uploadedAt, upl
 fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList()) {
     val nav = LocalNav.current
     Column(Modifier.fillMaxWidth().clickable { nav.play(video, queue, queueTitle) }.padding(bottom = 14.dp)) {
-        Thumbnail(video, Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+        Thumbnail(video, Modifier.fillMaxWidth(), corner = 0.dp)
         Row(Modifier.padding(start = 12.dp, top = 10.dp)) {
             if (video.channelId.isNotBlank()) {
                 Avatar(video.channelAvatar, video.channelName, 36.dp, Modifier.clickable { nav.channel(video.channelId) })

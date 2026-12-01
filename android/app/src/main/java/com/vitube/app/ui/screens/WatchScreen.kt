@@ -42,6 +42,11 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Repeat
@@ -172,7 +177,17 @@ fun WatchScreen() {
 @Composable
 private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit) {
     var controlsVisible by remember { mutableStateOf(true) }
+    val locked = remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
+    var statsOpen by remember { mutableStateOf(false) }
     val now by PlayerManager.now.collectAsStateWithLifecycle()
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+
+    // Hide the "+10 s" / "2×" hint shortly after it appears.
+    LaunchedEffect(hint) { if (hint != null && hint?.startsWith("2×") != true) { delay(700); hint = null } }
+
     Box(modifier) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -188,33 +203,158 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setBackgroundColor(android.graphics.Color.BLACK)
                     keepScreenOn = true
+                    var holding = false
+                    var savedSpeed = 1f
+                    val detector = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                        // Double-tap the left / right half to jump back / ahead 10 seconds.
+                        override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                            if (locked.value) return false
+                            val p = PlayerManager.player
+                            val forward = e.x > width / 2f
+                            val target = (p.currentPosition + if (forward) 10_000 else -10_000).coerceAtLeast(0)
+                            p.seekTo(if (p.duration > 0) target.coerceAtMost(p.duration) else target)
+                            hint = if (forward) "+10 s  ››" else "‹‹  −10 s"
+                            return true
+                        }
+                        // Press and hold: play at 2× until you let go.
+                        override fun onLongPress(e: android.view.MotionEvent) {
+                            if (locked.value) return
+                            val p = PlayerManager.player
+                            holding = true
+                            savedSpeed = p.playbackParameters.speed
+                            p.setPlaybackSpeed(2f)
+                            hint = "2×  ››"
+                        }
+                    })
+                    setOnTouchListener { _, ev ->
+                        detector.onTouchEvent(ev)
+                        if (holding && (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL)) {
+                            holding = false
+                            PlayerManager.player.setPlaybackSpeed(savedSpeed)
+                            hint = null
+                        }
+                        locked.value // while locked, swallow every touch
+                    }
+                    playerView = this
                 }
             },
             update = { view ->
                 if (view.player !== PlayerManager.player) view.player = PlayerManager.player
-                view.useController = showControls
+                view.useController = showControls && !locked.value
             },
             onRelease = { it.player = null },
         )
-        // Quality button in the player's top-right corner, shown together with the controls.
-        val cur = now
-        if (showControls && controlsVisible && cur != null && cur.qualities.isNotEmpty()) {
-            Row(
-                Modifier.align(Alignment.TopEnd).padding(8.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(onClick = onQuality)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.HighQuality, "Video quality", tint = Color.White, modifier = Modifier.size(18.dp))
-                Text(
-                    if (cur.quality > 0) " ${cur.quality}p" else " Auto",
-                    color = Color.White, style = MaterialTheme.typography.labelLarge,
-                )
+
+        // Audio-only (Music): show the artwork instead of a black screen.
+        now?.takeIf { it.audioOnly }?.let { cur ->
+            com.vitube.app.ui.components.VideoThumbImage(cur.video, Modifier.fillMaxSize())
+        }
+
+        hint?.let { h ->
+            Text(
+                h, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.align(if (h.startsWith("‹")) Alignment.CenterStart else if (h.startsWith("2×")) Alignment.TopCenter else Alignment.CenterEnd)
+                    .padding(24.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+
+        if (now?.retrying == true) {
+            Text(
+                "Reconnecting…", color = Color.White, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+
+        if (locked.value && showControls) {
+            // Locked: only this button works.
+            OverlayButton(Icons.Default.Lock, "Tap to unlock", Modifier.align(Alignment.TopStart)) { locked.value = false }
+        } else if (showControls && controlsVisible) {
+            OverlayButton(Icons.Default.LockOpen, null, Modifier.align(Alignment.TopStart)) {
+                locked.value = true
+                playerView?.hideController()
+            }
+            val cur = now
+            Row(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    OverlayButton(Icons.Default.Speed, "${PlayerManager.player.playbackParameters.speed.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }}×") { speedOpen = true }
+                    DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                        listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 3.5f, 4f).forEach { sp ->
+                            DropdownMenuItem(text = { Text(if (sp == 1f) "Normal" else "${sp}×") }, onClick = {
+                                speedOpen = false
+                                PlayerManager.player.setPlaybackSpeed(sp)
+                            })
+                        }
+                    }
+                }
+                if (cur != null && cur.qualities.isNotEmpty() && !cur.audioOnly) {
+                    OverlayButton(Icons.Default.HighQuality, if (cur.quality > 0) "${cur.quality}p" else "Auto", onClick = onQuality)
+                }
+                Box {
+                    OverlayButton(Icons.Default.MoreVert, null) { menuOpen = true }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("Stats for nerds") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { menuOpen = false; statsOpen = true })
+                        DropdownMenuItem(text = { Text("Lock screen") }, leadingIcon = { Icon(Icons.Default.Lock, null) }, onClick = {
+                            menuOpen = false; locked.value = true; playerView?.hideController()
+                        })
+                    }
+                }
             }
         }
     }
+    if (statsOpen) StatsForNerds { statsOpen = false }
+}
+
+@Composable
+private fun OverlayButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.padding(4.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onClick)
+            .padding(horizontal = if (label != null) 10.dp else 7.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(18.dp))
+        if (label != null) Text(" $label", color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** What is really playing: resolution, codecs, bitrates, buffer, dropped frames. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun StatsForNerds(onDismiss: () -> Unit) {
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(500); tick++ } }
+    val p = PlayerManager.player
+    val rows = remember(tick, now) {
+        val v = p.videoFormat
+        val a = p.audioFormat
+        listOf(
+        "Video ID" to (now?.video?.id ?: "–"),
+        "Source" to (now?.sourceKind?.ifBlank { null } ?: "–"),
+        "Resolution" to (v?.let { "${it.width}×${it.height}" + (if (it.frameRate > 0) "@${it.frameRate.toInt()}" else "") } ?: "–"),
+        "Video codec" to (v?.let { "${it.codecs ?: it.sampleMimeType}" + (if (it.bitrate > 0) "  ·  ${it.bitrate / 1000} kbps" else "") } ?: "–"),
+        "Audio codec" to (a?.let { "${it.codecs ?: it.sampleMimeType}" + (if (it.bitrate > 0) "  ·  ${it.bitrate / 1000} kbps" else "") + (if (it.sampleRate > 0) "  ·  ${it.sampleRate} Hz" else "") + (if (it.channelCount > 0) "  ·  ${it.channelCount} ch" else "") } ?: "–"),
+        "Audio language" to (a?.language ?: "–"),
+        "Buffer health" to "%.1f s".format(maxOf(0L, p.bufferedPosition - p.currentPosition) / 1000.0),
+        "Dropped frames" to (p.videoDecoderCounters?.droppedBufferCount?.toString() ?: "0"),
+        "Speed" to "${p.playbackParameters.speed}×",
+        "Selected quality" to (now?.quality?.takeIf { it > 0 }?.let { "${it}p" } ?: "Auto"),
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Stats for nerds") },
+        text = {
+            Column {
+                rows.forEach { (k, value) ->
+                    Row(Modifier.padding(vertical = 3.dp)) {
+                        Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(120.dp))
+                        Text(value, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable
