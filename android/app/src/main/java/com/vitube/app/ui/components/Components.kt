@@ -95,7 +95,7 @@ fun Thumbnail(video: Video, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
             .clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        AsyncImage(model = video.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        VideoThumbImage(video, Modifier.fillMaxSize())
         val badge = when {
             video.isLive -> "LIVE"
             video.duration > 0 -> Fmt.duration(video.duration)
@@ -127,6 +127,21 @@ fun Thumbnail(video: Video, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
             )
         }
     }
+}
+
+/** Loads the sharpest available thumbnail, stepping down when a size doesn't exist. */
+@Composable
+fun VideoThumbImage(video: Video, modifier: Modifier = Modifier) {
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val candidates = remember(video.id, video.thumbnail, settings.hqThumbnails) { video.thumbCandidates(settings.hqThumbnails) }
+    var index by remember(candidates) { androidx.compose.runtime.mutableIntStateOf(0) }
+    AsyncImage(
+        model = candidates[index.coerceAtMost(candidates.lastIndex)],
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+        onError = { if (index < candidates.lastIndex) index++ },
+    )
 }
 
 @Composable

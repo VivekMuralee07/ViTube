@@ -49,6 +49,7 @@ data class AppSettings(
     val pureBlack: Boolean = false,
     val autoplay: Boolean = true,
     val maxQuality: Int = 1080,
+    val hqThumbnails: Boolean = true,
     val codec: Codec = Codec.AUTO,
     val speed: Float = 1f,
     val resume: Boolean = true,
@@ -77,6 +78,7 @@ class SettingsStore(private val context: Context) {
         val pureBlack = booleanPreferencesKey("pureBlack")
         val autoplay = booleanPreferencesKey("autoplay")
         val quality = intPreferencesKey("quality")
+        val hqThumbs = booleanPreferencesKey("hqThumbs")
         val codec = stringPreferencesKey("codec")
         val speed = floatPreferencesKey("speed")
         val resume = booleanPreferencesKey("resume")
@@ -106,6 +108,7 @@ class SettingsStore(private val context: Context) {
             pureBlack = this[K.pureBlack] ?: d.pureBlack,
             autoplay = this[K.autoplay] ?: d.autoplay,
             maxQuality = this[K.quality] ?: d.maxQuality,
+            hqThumbnails = this[K.hqThumbs] ?: d.hqThumbnails,
             codec = this[K.codec]?.let { runCatching { Codec.valueOf(it) }.getOrNull() } ?: d.codec,
             speed = this[K.speed] ?: d.speed,
             resume = this[K.resume] ?: d.resume,
@@ -140,6 +143,7 @@ class SettingsStore(private val context: Context) {
                 p[K.pureBlack] = s.pureBlack
                 p[K.autoplay] = s.autoplay
                 p[K.quality] = s.maxQuality
+                p[K.hqThumbs] = s.hqThumbnails
                 p[K.codec] = s.codec.name
                 p[K.speed] = s.speed
                 p[K.resume] = s.resume

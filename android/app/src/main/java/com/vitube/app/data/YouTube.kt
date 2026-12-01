@@ -77,7 +77,7 @@ object YouTube {
             channelId = channelId(uploaderUrl) ?: fallbackChannel?.id.orEmpty(),
             channelName = uploaderName ?: fallbackChannel?.name.orEmpty(),
             channelAvatar = bestImage(uploaderAvatars, 68) ?: fallbackChannel?.avatar,
-            thumbnail = bestImage(thumbnails),
+            thumbnail = bestImage(thumbnails, 1280),
             duration = duration.coerceAtLeast(0),
             views = viewCount,
             uploaded = textualUploadDate,

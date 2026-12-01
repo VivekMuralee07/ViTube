@@ -16,15 +16,40 @@ import org.schabi.newpipe.extractor.stream.VideoStream
  */
 object DashBuilder {
 
-    fun build(info: StreamInfo, codec: Codec, audioOnly: Boolean): String? {
-        val videos = if (audioOnly) emptyList() else info.videoOnlyStreams.filter { it.usable() }.let { all ->
-            val family = when (codec) {
-                Codec.H264 -> "avc1"
-                Codec.VP9 -> "vp09|vp9"
-                Codec.AV1 -> "av01"
-                Codec.AUTO -> null
-            }
-            if (family == null) all else all.filter { Regex(family).containsMatchIn(it.codec.orEmpty()) }.ifEmpty { all }
+    /** Quality of a stream = its short side (so vertical Shorts count as 1080p, not 1920p). */
+    val VideoStream.quality get() = if (width > 0 && height > 0) minOf(width, height) else height
+
+    /** All video qualities offered for this video, highest first (e.g. 2160, 1440, 1080, 720 …). */
+    fun qualities(info: StreamInfo): List<Int> =
+        (info.videoOnlyStreams + info.videoStreams).filter { it.isUrl && it.quality > 0 }.map { it.quality }.distinct().sortedDescending()
+
+    private fun byCodec(all: List<VideoStream>, codec: Codec): List<VideoStream> {
+        val family = when (codec) {
+            Codec.H264 -> "avc1"
+            Codec.VP9 -> "vp09|vp9"
+            Codec.AV1 -> "av01"
+            Codec.AUTO -> null
+        }
+        return if (family == null) all else all.filter { Regex(family).containsMatchIn(it.codec.orEmpty()) }.ifEmpty { all }
+    }
+
+    /** Best progressive video-only stream not above [maxQuality] (H.264 preferred in Auto: plays everywhere). */
+    fun pickVideo(info: StreamInfo, codec: Codec, maxQuality: Int): VideoStream? {
+        val all = info.videoOnlyStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.quality > 0 }
+        val pool = byCodec(all, if (codec == Codec.AUTO) Codec.H264 else codec)
+        return pool.filter { it.quality <= maxQuality }.maxWithOrNull(compareBy({ it.quality }, { it.bitrate }))
+            ?: pool.minByOrNull { it.quality }
+    }
+
+    fun pickAudio(info: StreamInfo): AudioStream? = info.audioStreams
+        .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL) }
+        .sortedWith(compareByDescending<AudioStream> { it.format == MediaFormat.M4A }.thenByDescending { it.averageBitrate })
+        .firstOrNull()
+
+    fun build(info: StreamInfo, codec: Codec, audioOnly: Boolean, maxQuality: Int = Int.MAX_VALUE): String? {
+        val videos = if (audioOnly) emptyList() else byCodec(info.videoOnlyStreams.filter { it.usable() }, codec).let { list ->
+            // Keep only qualities up to the selected one (or the lowest if none qualifies).
+            list.filter { it.quality <= maxQuality }.ifEmpty { list.filter { it.quality == list.minOf { s -> s.quality } } }
         }
         val audios = info.audioStreams.filter { it.usable() }
         if (audios.isEmpty() || (!audioOnly && videos.isEmpty())) return null

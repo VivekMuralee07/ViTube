@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.vitube.app.ViTubeApp
 import com.vitube.app.data.Chapter
@@ -50,6 +51,10 @@ data class NowPlaying(
     val queueIndex: Int = -1,
     val loading: Boolean = true,
     val error: String? = null,
+    /** Available video qualities (short side in pixels, e.g. 1080), highest first. */
+    val qualities: List<Int> = emptyList(),
+    /** Selected quality; 0 = automatic. */
+    val quality: Int = 0,
 )
 
 /** Single app-wide player (shared by the watch screen, mini player and the media notification). */
@@ -72,6 +77,8 @@ object PlayerManager {
     private val skipped = mutableSetOf<String>()
     private var recordedHistory = false
     var sleepAtEnd = false
+    /** Quality picked by the user during this session (null = use the default from settings). */
+    private var sessionQuality: Int? = null
 
     fun init(context: Context) {
         if (::player.isInitialized) return
@@ -181,7 +188,12 @@ object PlayerManager {
                     loading = false,
                     error = null,
                 )
-                val source = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, false) }
+                val qualities = DashBuilder.qualities(info)
+                val wanted = sessionQuality ?: settings.maxQuality
+                // Fixed quality: the best stream not above the wanted one (or the lowest available).
+                val quality = if (wanted <= 0) 0 else qualities.firstOrNull { it <= wanted } ?: qualities.lastOrNull() ?: 0
+                _now.value = _now.value?.copy(qualities = qualities, quality = quality)
+                val source = withContext(Dispatchers.Default) { buildSource(info, full, settings.codec, false, quality) }
                     ?: error("No playable stream found")
                 var start = startMs ?: 0L
                 if (startMs == null && settings.resume && !full.isShort) {
@@ -192,7 +204,7 @@ object PlayerManager {
                 player.setMediaSource(source, start)
                 player.playbackParameters = player.playbackParameters.withSpeed(if (full.isShort) 1f else settings.speed)
                 player.repeatMode = if (full.isShort) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                applyTrackPreferences()
+                applyTrackPreferences(forceHighest = quality > 0)
                 player.prepare()
                 player.play()
                 if (settings.sponsorBlock && !full.isShort) loadSegments(full.id)
@@ -204,15 +216,40 @@ object PlayerManager {
         }
     }
 
-    fun applyTrackPreferences() {
+    /**
+     * Quality limits are applied by only putting allowed streams in the manifest, so here we
+     * just tell ExoPlayer to take the best one straight away for a fixed quality (instead of
+     * starting low and climbing), or to adapt freely in Auto mode.
+     */
+    fun applyTrackPreferences(forceHighest: Boolean = (_now.value?.quality ?: 0) > 0) {
         val s = app.settings.value
-        val max = s.maxQuality * 16 / 9
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(max, max)
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .clearVideoSizeConstraints()
+            .setForceHighestSupportedBitrate(forceHighest)
             .setPreferredAudioLanguage(null)
             .setPreferredTextLanguage(if (s.captions) s.language else null)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captions)
             .build()
+    }
+
+    /** Switch quality (0 = Auto) and keep playing from the same position. */
+    fun setQuality(quality: Int) {
+        sessionQuality = quality
+        val cur = _now.value ?: return
+        val info = cur.info ?: return
+        val pos = player.currentPosition
+        val playing = player.playWhenReady
+        scope.launch {
+            val q = if (quality <= 0) 0 else cur.qualities.firstOrNull { it <= quality } ?: quality
+            _now.value = _now.value?.copy(quality = q)
+            val source = withContext(Dispatchers.Default) { buildSource(info, cur.video, app.settings.value.codec, false, q) } ?: return@launch
+            player.setMediaSource(source, pos)
+            applyTrackPreferences(forceHighest = q > 0)
+            player.prepare()
+            player.playWhenReady = playing
+            _messages.tryEmit(if (q > 0) "Quality: ${q}p" else "Quality: Auto")
+        }
     }
 
     fun setCaptions(on: Boolean) {
@@ -223,7 +260,7 @@ object PlayerManager {
             .build()
     }
 
-    private fun buildSource(info: StreamInfo, video: Video, codec: com.vitube.app.data.Codec, audioOnly: Boolean): MediaSource? {
+    private fun buildSource(info: StreamInfo, video: Video, codec: com.vitube.app.data.Codec, audioOnly: Boolean, quality: Int): MediaSource? {
         val ds = YouTubeDataSource.factory()
         val item = MediaItem.Builder()
             .setMediaId(video.id)
@@ -239,10 +276,22 @@ object PlayerManager {
         if (video.isLive && !info.hlsUrl.isNullOrBlank()) {
             return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         }
-        // Normal videos → locally generated DASH manifest
-        DashBuilder.build(info, codec, audioOnly)?.let { xml ->
+        val maxHeight = if (quality > 0) quality else Int.MAX_VALUE
+        // Normal videos → locally generated DASH manifest with every allowed quality
+        DashBuilder.build(info, codec, audioOnly, maxHeight)?.let { xml ->
             val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
             return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
+        }
+        // No index data for DASH: play the separate video and audio files side by side.
+        val target = if (quality > 0) quality else 1080
+        DashBuilder.pickVideo(info, codec, target)?.let { v ->
+            DashBuilder.pickAudio(info)?.let { a ->
+                val f = ProgressiveMediaSource.Factory(ds)
+                return MergingMediaSource(
+                    f.createMediaSource(item.setUri(v.content).build()),
+                    f.createMediaSource(MediaItem.fromUri(a.content)),
+                )
+            }
         }
         if (!info.dashMpdUrl.isNullOrBlank()) {
             return DashMediaSource.Factory(ds).createMediaSource(item.setUri(info.dashMpdUrl).setMimeType(MimeTypes.APPLICATION_MPD).build())
