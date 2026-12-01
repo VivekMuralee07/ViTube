@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ViTube</title>
+  <meta name="description" content="ViTube — private, ad-free video, with your subscriptions.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0f0f12">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon.svg">
+  <script>
+    // Apply the saved appearance before first paint (no flash of wrong theme).
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('vitube.settings') || '{}');
+        var t = s.theme || 'system';
+        var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        var r = document.documentElement;
+        r.dataset.theme = dark ? 'dark' : 'light';
+        r.dataset.accent = s.accent || 'violet';
+        r.dataset.density = s.density || 'comfortable';
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#view">Skip to content</a>
+  <div id="app">
+    <header id="topbar"></header>
+    <nav id="sidebar" aria-label="Main"></nav>
+    <div id="scrim" hidden></div>
+    <main id="view" tabindex="-1"></main>
+    <nav id="bottomnav" aria-label="Quick"></nav>
+  </div>
+  <div id="miniplayer" hidden></div>
+  <div id="toasts" aria-live="polite"></div>
+  <noscript>ViTube needs JavaScript enabled.</noscript>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
