@@ -20,6 +20,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
@@ -98,6 +99,13 @@ fun ShortsScreen() {
                     PlayerManager.play(list[i], asShort = true)
                     PlayerManager.prefetch(list.subList((i + 1).coerceAtMost(list.size), (i + 4).coerceAtMost(list.size)) + listOfNotNull(list.getOrNull(i - 1)))
                 }
+                // When a short ends, glide to the next one.
+                LaunchedEffect(list) {
+                    PlayerManager.shortEnded.collect { id ->
+                        val i = pager.currentPage
+                        if (list.getOrNull(i)?.id == id && i + 1 < list.size) pager.animateScrollToPage(i + 1)
+                    }
+                }
                 VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 2) { page ->
                     ShortPage(list[page], active = page == pager.currentPage)
                 }
@@ -111,6 +119,7 @@ fun ShortsScreen() {
 }
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ShortPage(video: Video, active: Boolean) {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
@@ -119,6 +128,7 @@ private fun ShortPage(video: Video, active: Boolean) {
     val snackbar = LocalSnackbar.current
     val context = LocalContext.current
     var paused by remember { mutableStateOf(false) }
+    var commentsOpen by remember { mutableStateOf(false) }
     val meta = if (active && now?.video?.id == video.id) now?.video ?: video else video
 
     Box(
@@ -167,12 +177,16 @@ private fun ShortPage(video: Video, active: Boolean) {
         Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val liked = lib.liked.any { it.id == video.id }
             ShortAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, "Like") { snackbar(if (app.library.toggleLike(meta)) "Liked" else "Removed like") }
+            ShortAction(Icons.AutoMirrored.Filled.Comment, "Comments") { commentsOpen = true }
             ShortAction(Icons.Default.Share, "Share") { shareVideo(context, meta) }
             ShortAction(Icons.AutoMirrored.Filled.OpenInNew, "Open") {
                 if (now?.video?.id == video.id) PlayerManager.leaveShortsMode() else PlayerManager.play(meta.copy(isShort = false))
                 nav.watch()
             }
         }
+    }
+    if (commentsOpen) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { commentsOpen = false }) { CommentsSheet(video.id) }
     }
 }
 

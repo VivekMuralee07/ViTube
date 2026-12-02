@@ -57,6 +57,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +162,11 @@ fun ViTubeAppUi(inPip: Boolean) {
     LaunchedEffect(lastScroll) { if (lastScroll > 0) { delay(650); barsVisible = true } }
     LaunchedEffect(route) { barsVisible = true }
 
+    // Mini player style: a floating video window (drag it anywhere) or the classic bar above the tabs.
+    val prefs = remember { com.vitube.app.ViTubeApp.instance.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var floating by remember { mutableStateOf(prefs.getBoolean("floatingPlayer", true)) }
+    val setFloating: (Boolean) -> Unit = { floating = it; prefs.edit().putBoolean("floatingPlayer", it).apply() }
+
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
     LaunchedEffect(Unit) {
@@ -169,6 +179,7 @@ fun ViTubeAppUi(inPip: Boolean) {
 
     CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip, LocalBarsVisible provides barsVisible) {
         UpdateDialog()
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHost) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -178,7 +189,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                     enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
                     exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
                 ) { Column {
-                    if (route != "shorts") MiniPlayer(onExpand = { nav.watch() })
+                    if (route != "shorts" && !floating) MiniPlayer(onExpand = { nav.watch() }, onPopOut = { setFloating(true) })
                     NavigationBar {
                         TABS.forEach { t ->
                             val sel = route == t.route
@@ -223,6 +234,86 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("notifications") { com.vitube.app.ui.screens.NotificationsScreen() }
             }
         }
+        if (floating && !onWatch && !inPip && route != "shorts") FloatingPlayer(onExpand = { nav.watch() }, onDock = { setFloating(false) })
+        }
+    }
+}
+
+/** Floating mini player: the video keeps playing in a small window you can drag to any corner while browsing. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun FloatingPlayer(onExpand: () -> Unit, onDock: () -> Unit) {
+    val now by PlayerManager.now.collectAsStateWithLifecycle()
+    if (now == null) return
+    var playing by remember { mutableStateOf(PlayerManager.player.isPlaying) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val p = PlayerManager.player
+            playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
+            delay(400)
+        }
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = 208.dp
+        val h = 117.dp
+        val margin = 12.dp
+        val maxX = with(density) { (maxWidth - w - margin).toPx() }
+        val maxY = with(density) { (maxHeight - h - margin).toPx() }
+        val minX = with(density) { margin.toPx() }
+        val minY = with(density) { (margin + 48.dp).toPx() }
+        // Starts bottom-right, above the tabs.
+        var x by remember { mutableFloatStateOf(maxX) }
+        var y by remember { mutableFloatStateOf(maxY - with(density) { 96.dp.toPx() }) }
+        val ax by androidx.compose.animation.core.animateFloatAsState(x, label = "x")
+        val ay by androidx.compose.animation.core.animateFloatAsState(y, label = "y")
+        var dragging by remember { mutableStateOf(false) }
+        Surface(
+            shape = RoundedCornerShape(12.dp), shadowElevation = 10.dp, color = androidx.compose.ui.graphics.Color.Black,
+            modifier = Modifier
+                .offset { androidx.compose.ui.unit.IntOffset((if (dragging) x else ax).toInt(), (if (dragging) y else ay).toInt()) }
+                .size(w, h)
+                .pointerInput(maxX, maxY) {
+                    detectDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = {
+                            dragging = false
+                            // Snap to the nearest side.
+                            x = if (x + with(density) { w.toPx() } / 2 < (maxX + minX + with(density) { w.toPx() }) / 2) minX else maxX
+                            y = y.coerceIn(minY, maxY)
+                        },
+                        onDragCancel = { dragging = false },
+                    ) { change, amount -> change.consume(); x = (x + amount.x).coerceIn(minX, maxX); y = (y + amount.y).coerceIn(minY, maxY) }
+                }
+                .clickable(onClick = onExpand),
+        ) {
+            Box {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        androidx.media3.ui.PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            player = PlayerManager.player
+                        }
+                    },
+                    update = { if (it.player !== PlayerManager.player) it.player = PlayerManager.player },
+                    onRelease = { it.player = null },
+                )
+                Row(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.7f)))),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+                ) {
+                    val tint = androidx.compose.ui.graphics.Color.White
+                    IconButton(onClick = onDock, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.PictureInPictureAlt, "Dock as a bar", tint = tint, modifier = Modifier.size(20.dp)) }
+                    IconButton(onClick = { val p = PlayerManager.player; if (p.isPlaying) p.pause() else p.play() }, modifier = Modifier.size(36.dp)) {
+                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play", tint = tint)
+                    }
+                    IconButton(onClick = { PlayerManager.stop() }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Close, "Close", tint = tint, modifier = Modifier.size(20.dp)) }
+                }
+            }
+        }
     }
 }
 
@@ -244,7 +335,7 @@ fun openLink(text: String, nav: Nav) {
 }
 
 @Composable
-private fun MiniPlayer(onExpand: () -> Unit) {
+private fun MiniPlayer(onExpand: () -> Unit, onPopOut: () -> Unit) {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
     var playing by remember { mutableStateOf(PlayerManager.player.isPlaying) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -270,6 +361,7 @@ private fun MiniPlayer(onExpand: () -> Unit) {
                         Text(v.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     if ((now?.queue?.size ?: 0) > 1) Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = onPopOut) { Icon(Icons.Default.PictureInPictureAlt, "Floating player") }
                     IconButton(onClick = { val p = PlayerManager.player; if (p.isPlaying) p.pause() else p.play() }) {
                         Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play")
                     }

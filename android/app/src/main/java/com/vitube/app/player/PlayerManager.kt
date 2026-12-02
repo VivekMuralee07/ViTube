@@ -376,7 +376,8 @@ object PlayerManager {
                 }
                 player.setMediaSource(source, start)
                 player.playbackParameters = player.playbackParameters.withSpeed(if (full.isShort) 1f else settings.speed)
-                player.repeatMode = if (full.isShort) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                // Shorts tab: play once, then the tab moves on to the next short. Shorts opened elsewhere loop.
+                player.repeatMode = if (base.asShort) Player.REPEAT_MODE_OFF else if (full.isShort) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                 applyTrackPreferences(forceHighest = quality > 0)
                 player.prepare()
                 player.play()
@@ -570,8 +571,12 @@ object PlayerManager {
         if (cur.audioOnly) app.library.addMusicHistory(cur.video, app.settings.value.pauseHistory)
     }
 
+    /** A short in the Shorts tab finished: the tab scrolls to the next one. */
+    val shortEnded = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
     private fun onEnded() {
         val cur = _now.value ?: return
+        if (cur.asShort) { shortEnded.tryEmit(cur.video.id); return }
         if (!cur.video.isLive && player.duration > 0) app.library.setProgress(cur.video.id, player.duration, player.duration)
         if (sleepAtEnd) {
             cancelSleep()
