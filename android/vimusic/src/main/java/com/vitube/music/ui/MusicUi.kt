@@ -175,9 +175,8 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
                 ListItem(
-                    headlineContent = { Text("High-quality audio") },
-                    supportingContent = { Text("For downloads; streaming always uses the best available") },
-                    trailingContent = { Switch(data.highQuality, { v -> store.edit { it.copy(highQuality = v) } }) },
+                    headlineContent = { Text("Audio quality: Best") },
+                    supportingContent = { Text("Always the highest bitrate YouTube offers (Opus ~160 kbps or AAC 128 kbps), for streaming and downloads") },
                 )
                 ListItem(
                     headlineContent = { Text("Skip silence") },

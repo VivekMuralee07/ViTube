@@ -80,7 +80,14 @@ private val app get() = ViTubeApp.instance
 @Composable
 fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
     val nav = LocalNav.current
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Slides away while scrolling (full-screen browsing) and comes back when scrolling stops.
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+    androidx.compose.animation.AnimatedVisibility(
+        com.vitube.app.ui.LocalBarsVisible.current,
+        enter = androidx.compose.animation.expandVertically(),
+        exit = androidx.compose.animation.shrinkVertically(),
+    ) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (title == null) {
             Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Brush.linearGradient(BrandGradient)), contentAlignment = Alignment.Center) {
                 Text("▶", color = Color.White, fontSize = 14.sp)
@@ -90,8 +97,11 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
             Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
         }
         actions()
+        InboxBell()
         IconButton(onClick = { nav.search() }) { Icon(Icons.Default.Search, "Search") }
         IconButton(onClick = { nav.go("settings") }) { Icon(Icons.Default.Settings, "Settings") }
+    }
+    }
     }
 }
 

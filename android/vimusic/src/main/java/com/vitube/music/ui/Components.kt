@@ -71,6 +71,7 @@ import com.vitube.app.ui.components.Fmt
 import com.vitube.music.MusicApp
 import com.vitube.music.data.AudioDownloads
 import com.vitube.music.data.Music
+import kotlinx.coroutines.launch
 import com.vitube.music.player.MusicPlayer
 
 private val store get() = MusicApp.instance.store
@@ -260,8 +261,13 @@ fun share(context: Context, song: Video) {
 }
 
 /** Opens the song as a video in ViTube (or any app that handles YouTube links). */
+/** Opens the song's actual music video (not the audio / lyric upload) in ViTube. */
 fun openInViTube(context: Context, song: Video) {
-    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=${song.id}"))
-    runCatching { context.startActivity(Intent(view).setPackage("com.vitube.app")) }
-        .onFailure { runCatching { context.startActivity(view) } }
+    UiEvents.message("Finding the music video…")
+    kotlinx.coroutines.MainScope().launch {
+        val video = Music.officialVideo(song)
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=${video.id}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(Intent(view).setPackage("com.vitube.app")) }
+            .onFailure { runCatching { context.startActivity(view) } }
+    }
 }

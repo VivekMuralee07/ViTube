@@ -92,10 +92,13 @@ fun ShortsScreen() {
             list.isEmpty() -> EmptyState(Icons.Outlined.Bolt, "No Shorts yet", "Shorts from your subscriptions appear here.")
             else -> {
                 val pager = rememberPagerState { list.size }
+                // Start the short as soon as the swipe passes halfway, and have the next few ready to go.
                 LaunchedEffect(pager.currentPage, list) {
-                    PlayerManager.play(list[pager.currentPage], asShort = true)
+                    val i = pager.currentPage
+                    PlayerManager.play(list[i], asShort = true)
+                    PlayerManager.prefetch(list.subList((i + 1).coerceAtMost(list.size), (i + 4).coerceAtMost(list.size)) + listOfNotNull(list.getOrNull(i - 1)))
                 }
-                VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+                VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 2) { page ->
                     ShortPage(list[page], active = page == pager.currentPage)
                 }
             }
