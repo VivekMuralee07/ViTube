@@ -166,6 +166,9 @@ fun ViTubeAppUi(inPip: Boolean) {
     val prefs = remember { com.vitube.app.ViTubeApp.instance.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
     var floating by remember { mutableStateOf(prefs.getBoolean("floatingPlayer", true)) }
     val setFloating: (Boolean) -> Unit = { floating = it; prefs.edit().putBoolean("floatingPlayer", it).apply() }
+    // First launch: a short welcome (theme, import, topics).
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    var onboarding by remember { mutableStateOf(!Onboarding.done(appContext)) }
 
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
@@ -240,6 +243,7 @@ fun ViTubeAppUi(inPip: Boolean) {
             }
         }
         if (floating && !onWatch && !inPip && route != "shorts") FloatingPlayer(onExpand = { nav.watch() }, onDock = { setFloating(false) })
+        if (onboarding && !inPip) OnboardingScreen(onImport = { onboarding = false; nav.go("import") }, onDone = { onboarding = false })
         }
     }
 }
