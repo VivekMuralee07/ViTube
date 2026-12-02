@@ -43,6 +43,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -204,8 +214,26 @@ fun SettingsScreen() {
 
 @Composable
 private fun Header(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp))
+    val icon = when (text) {
+        "Appearance" -> Icons.Default.Palette
+        "Playback" -> Icons.Default.PlayCircle
+        "SponsorBlock & dislikes" -> Icons.Default.FastForward
+        "Content" -> Icons.Default.VideoLibrary
+        "Privacy" -> Icons.Default.Shield
+        "Updates" -> Icons.Default.SystemUpdate
+        else -> Icons.Default.Info
+    }
+    Row(Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp))
+    }
 }
+
+/** Settings rows sit on soft rounded cards. */
+private val RowCard: Modifier
+    @Composable get() = Modifier.padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(14.dp))
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, checked: Boolean, indent: Boolean = false, onChange: (Boolean) -> Unit) {
@@ -213,7 +241,8 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, indent: B
         headlineContent = { Text(title) },
         supportingContent = if (subtitle != null) { { Text(subtitle) } } else null,
         trailingContent = { Switch(checked, onChange) },
-        modifier = Modifier.clickable { onChange(!checked) }.padding(start = if (indent) 16.dp else 0.dp),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = RowCard.clickable { onChange(!checked) }.padding(start = if (indent) 16.dp else 0.dp),
     )
 }
 
@@ -224,7 +253,8 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: 
         ListItem(
             headlineContent = { Text(title) },
             supportingContent = { Text(options.firstOrNull { it.first == selected }?.second ?: selected.toString()) },
-            modifier = Modifier.clickable { open = true },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = RowCard.clickable { open = true },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (v, label) ->

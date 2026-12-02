@@ -39,6 +39,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.vitube.app.data.Video
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -82,6 +86,12 @@ fun SearchScreen(initial: String) {
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val filter = rememberFilter()
+    // Extra filters applied to the results: Shorts, upload date and length.
+    var shortsOnly by rememberSaveable { mutableStateOf(false) }
+    var dateFilter by rememberSaveable { mutableStateOf(0) } // any, today, week, month, year
+    var lengthFilter by rememberSaveable { mutableStateOf(0) } // any, under 4 min, 4–20 min, over 20 min
+    var trending by remember { mutableStateOf<List<Video>>(emptyList()) }
+    LaunchedEffect(Unit) { trending = runCatching { YouTube.kiosk(YouTube.kiosks.first().first) }.getOrDefault(emptyList()).take(8) }
 
     fun submit(q: String) {
         val t = q.trim()
@@ -135,6 +145,39 @@ fun SearchScreen(initial: String) {
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
+        if (typing && text.isBlank()) {
+            // Empty search box: recent searches as chips, topics and what's trending.
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (lib.searchHistory.isNotEmpty()) {
+                    item { Text("Recent", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 6.dp)) }
+                    item {
+                        @kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                        androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            lib.searchHistory.take(12).forEach { q ->
+                                androidx.compose.material3.InputChip(
+                                    selected = false, onClick = { submit(q) }, label = { Text(q, maxLines = 1) },
+                                    trailingIcon = { Icon(Icons.Default.Close, "Remove", Modifier.size(16.dp).clickable { app.library.removeSearch(q) }) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
+                        }
+                    }
+                }
+                item { Text("Explore", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)) }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("Music", "Gaming", "News", "Sports", "Movies", "Learning", "Tech", "Comedy", "Cooking", "Travel")) { t ->
+                            androidx.compose.material3.AssistChip(onClick = { submit(t) }, label = { Text(t) }, shape = RoundedCornerShape(50))
+                        }
+                    }
+                }
+                if (trending.isNotEmpty()) {
+                    item { Text("Trending now", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)) }
+                    items(trending, key = { "t" + it.id }) { com.vitube.app.ui.components.VideoRow(it, trending, "Trending") }
+                }
+            }
+            return@Column
+        }
         if (typing) {
             val hist = lib.searchHistory.filter { text.isBlank() || it.startsWith(text, true) }.take(if (text.isBlank()) 15 else 4)
             LazyColumn(Modifier.fillMaxSize()) {
@@ -144,14 +187,65 @@ fun SearchScreen(initial: String) {
             return@Column
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SearchFilter.entries) { f -> FilterChip(filterType == f, { filterType = f }, { Text(f.label) }) }
+            items(SearchFilter.entries) { f -> FilterChip(filterType == f && !shortsOnly, { filterType = f; shortsOnly = false }, { Text(f.label) }, shape = RoundedCornerShape(50)) }
+            item { FilterChip(shortsOnly, { shortsOnly = !shortsOnly; if (shortsOnly) filterType = SearchFilter.VIDEOS }, { Text("Shorts") }, shape = RoundedCornerShape(50)) }
+            item { DropChip("Upload date", listOf("Any time", "Today", "This week", "This month", "This year"), dateFilter) { dateFilter = it } }
+            item { DropChip("Length", listOf("Any length", "Under 4 min", "4–20 min", "Over 20 min"), lengthFilter) { lengthFilter = it } }
         }
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
             correction?.let { c -> item { Text("Did you mean: $c", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp).clickable { submit(c) }) } }
             if (loading) item { Loading() }
             error?.let { e -> item { ErrorState(e) { reload++ } } }
-            items(filter(results)) { ItemView(it, layout = "row") }
+            val now = System.currentTimeMillis()
+            val since = when (dateFilter) { 1 -> now - 86_400_000L; 2 -> now - 7 * 86_400_000L; 3 -> now - 31 * 86_400_000L; 4 -> now - 366 * 86_400_000L; else -> 0L }
+            val shown = filter(results).filter { item ->
+                val v = (item as? Item.V)?.video ?: return@filter !shortsOnly && dateFilter == 0 && lengthFilter == 0
+                (!shortsOnly || v.isShort) &&
+                    (dateFilter == 0 || (v.uploadedAt ?: 0L) >= since) &&
+                    when (lengthFilter) { 1 -> v.duration in 1..239; 2 -> v.duration in 240..1200; 3 -> v.duration > 1200; else -> true }
+            }
+            if (!loading && results.isNotEmpty() && shown.isEmpty()) item { com.vitube.app.ui.components.EmptyState(Icons.Default.Search, "No results match these filters") }
+            items(shown) { item ->
+                if (item is Item.C) ChannelCard(item.channel) else ItemView(item, layout = "row")
+            }
             if (next != null && !loading) item { Loading() }
+        }
+    }
+}
+
+/** Filter chip that opens a small menu of options. */
+@Composable
+private fun DropChip(label: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected != 0, { open = true }, { Text(if (selected == 0) label else options[selected]) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
+        )
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            options.forEachIndexed { i, o -> androidx.compose.material3.DropdownMenuItem(text = { Text(o) }, onClick = { onSelect(i); open = false }) }
+        }
+    }
+}
+
+/** Channel result as a large card with a Subscribe button. */
+@Composable
+private fun ChannelCard(c: com.vitube.app.data.Channel) {
+    val nav = LocalNav.current
+    androidx.compose.material3.Surface(
+        shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clickable { nav.channel(c.id) },
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.vitube.app.ui.components.Avatar(c.avatar, c.name, 64.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(c.handle, if (c.subscribers >= 0) "${com.vitube.app.ui.components.Fmt.count(c.subscribers)} subscribers" else null).joinToString(" · ").ifBlank { "Channel" },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                )
+            }
+            com.vitube.app.ui.components.SubscribeButton(c, small = true)
         }
     }
 }

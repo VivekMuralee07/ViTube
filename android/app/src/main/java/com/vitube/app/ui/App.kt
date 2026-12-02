@@ -166,6 +166,9 @@ fun ViTubeAppUi(inPip: Boolean) {
     val prefs = remember { com.vitube.app.ViTubeApp.instance.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
     var floating by remember { mutableStateOf(prefs.getBoolean("floatingPlayer", true)) }
     val setFloating: (Boolean) -> Unit = { floating = it; prefs.edit().putBoolean("floatingPlayer", it).apply() }
+    // First launch: a short welcome (theme, import, topics).
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    var onboarding by remember { mutableStateOf(!Onboarding.done(appContext)) }
 
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
@@ -223,7 +226,12 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("music") { com.vitube.app.ui.screens.MusicScreen() }
                 composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
                 composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
-                composable("watch") { WatchScreen() }
+                // Opening a video: the player grows in; leaving it shrinks away.
+                composable(
+                    "watch",
+                    enterTransition = { androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(280), initialScale = 0.86f) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) },
+                    exitTransition = { androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(220), targetScale = 0.9f) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) },
+                ) { WatchScreen() }
                 composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }
                 composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) }
                 composable("local/{id}") { LocalPlaylistScreen(it.arguments?.getString("id").orEmpty()) }
@@ -235,6 +243,7 @@ fun ViTubeAppUi(inPip: Boolean) {
             }
         }
         if (floating && !onWatch && !inPip && route != "shorts") FloatingPlayer(onExpand = { nav.watch() }, onDock = { setFloating(false) })
+        if (onboarding && !inPip) OnboardingScreen(onImport = { onboarding = false; nav.go("import") }, onDone = { onboarding = false })
         }
     }
 }

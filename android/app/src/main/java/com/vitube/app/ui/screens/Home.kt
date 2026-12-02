@@ -161,6 +161,7 @@ fun forYouMix(videos: List<Video>, seed: Int, watched: (String) -> Boolean): Lis
 @Composable
 fun HomeScreen() {
     val nav = LocalNav.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val lib by app.library.state.collectAsStateWithLifecycle()
     val feed by Feed.items.collectAsStateWithLifecycle()
     val progress by Feed.progress.collectAsStateWithLifecycle()
@@ -211,6 +212,10 @@ fun HomeScreen() {
                             )
                         }
                         item { FilterChip(selected = false, onClick = { nav.go("explore") }, label = { Text("More") }, shape = RoundedCornerShape(10.dp)) }
+                        // Topics picked on first launch
+                        items(com.vitube.app.ui.Onboarding.topics(context).toList()) { t ->
+                            FilterChip(selected = false, onClick = { nav.search(t) }, label = { Text(t) }, shape = RoundedCornerShape(10.dp))
+                        }
                         item { RegionChip() }
                     }
                 }
@@ -252,8 +257,35 @@ fun HomeScreen() {
                         }
                     }
                 }
-                items(videos.take(10), key = { "f" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
-                items(videos.drop(10).take(150), key = { "g" + it.id }) { VideoCard(it, if (chip == "foryou") videos else emptyList(), if (chip == "foryou") "For you" else null) }
+                if (chip == "foryou" && videos.isNotEmpty()) {
+                    // Magazine layout: a featured video, then cards mixed with shelves of different shapes.
+                    item(key = "featured") { FeaturedCard(videos.first(), videos, "For you") }
+                    items(videos.drop(1).take(4), key = { "f" + it.id }) { VideoCard(it, videos, "For you") }
+                    val cw = continueWatching()
+                    if (cw.isNotEmpty()) item(key = "cw") {
+                        ShelfSection("Continue watching", "History" to { nav.go("history") }) {
+                            items(cw, key = { "cw" + it.first.id }) { (v, p) -> ShelfVideoCard(v, emptyList(), null, p, 260.dp) }
+                        }
+                    }
+                    items(videos.drop(5).take(4), key = { "f" + it.id }) { VideoCard(it, videos, "For you") }
+                    val latest = regular.sortedByDescending { it.uploadedAt ?: 0 }.take(15)
+                    if (latest.isNotEmpty()) item(key = "subs") {
+                        ShelfSection("From your subscriptions", "See all" to { chip = "latest" }) {
+                            items(latest, key = { "s" + it.id }) { ShelfVideoCard(it, latest, "Subscriptions") }
+                        }
+                    }
+                    val shorts = all.filter { it.isShort }.take(15)
+                    if (shorts.isNotEmpty()) item(key = "shorts") {
+                        ShelfSection("Shorts", "Open Shorts" to { nav.go("shorts") }) {
+                            items(shorts, key = { "sh" + it.id }) { v -> ShortCard(v) { nav.play(v) } }
+                        }
+                    }
+                    items(videos.drop(9).take(4), key = { "f" + it.id }) { VideoCard(it, videos, "For you") }
+                    item(key = "because") { BecauseYouWatched(lib.history.firstOrNull()?.video) { app.library.progressRatio(it.id) > 0.9f } }
+                    items(videos.drop(13).take(150), key = { "g" + it.id }) { VideoCard(it, videos, "For you") }
+                } else {
+                    items(videos.take(160), key = { "f" + it.id }) { VideoCard(it) }
+                }
             }
         }
     }
