@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
@@ -221,6 +223,8 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             extra.forEach { a -> DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { Icon(a.icon, null) }, onClick = { open = false; a.action() }) }
+            DropdownMenuItem(text = { Text("Play next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, onClick = { open = false; com.vitube.app.player.PlayerManager.playNext(video) })
+            DropdownMenuItem(text = { Text("Add to queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) }, onClick = { open = false; com.vitube.app.player.PlayerManager.addToQueue(video) })
             DropdownMenuItem(
                 text = { Text("Play as music (ViMusic)") },
                 leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
@@ -238,7 +242,10 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
             if (video.channelId.isNotBlank()) {
                 DropdownMenuItem(text = { Text("Block ${video.channelName.ifBlank { "channel" }}") }, leadingIcon = { Icon(Icons.Default.Block, null) }, onClick = {
                     open = false
-                    app.settings.update { it.copy(blockedChannels = it.blockedChannels + video.channelId) }
+                    // In a kids profile the block applies to that profile only.
+                    val p = app.library.activeProfileInfo
+                    if (p?.kids == true) app.library.updateProfile(p.id) { it.copy(blocked = it.blocked + video.channelId) }
+                    else app.settings.update { it.copy(blockedChannels = it.blockedChannels + video.channelId) }
                     snackbar("Channel blocked")
                 })
             }
@@ -348,16 +355,20 @@ fun ItemView(item: Item, layout: String = "card") {
 fun rememberFilter(): (List<Item>) -> List<Item> {
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val lib by app.library.state.collectAsStateWithLifecycle()
+    val profile = lib.profiles.firstOrNull { it.id == lib.activeProfile }
+    val kids = profile?.kids == true
+    val kidsBlocked = profile?.blocked.orEmpty()
     return { items ->
         val hidden = lib.hiddenVideos.toSet()
         items.filter { item ->
             when (item) {
                 is Item.V -> {
                     val v = item.video
-                    v.id !in hidden && v.channelId !in settings.blockedChannels && !(settings.hideShorts && v.isShort) &&
+                    v.id !in hidden && v.channelId !in settings.blockedChannels && v.channelId !in kidsBlocked &&
+                        !((settings.hideShorts || (kids && profile?.hideShorts == true)) && v.isShort) &&
                         !(settings.hideWatched && (lib.progress[v.id]?.let { p -> p.durationMs > 0 && p.positionMs > p.durationMs * 0.9 } == true))
                 }
-                is Item.C -> item.channel.id !in settings.blockedChannels
+                is Item.C -> item.channel.id !in settings.blockedChannels && item.channel.id !in kidsBlocked
                 else -> true
             }
         }

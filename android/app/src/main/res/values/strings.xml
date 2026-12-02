@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ViTube</string>
+    <string name="widget_home_description">Continue watching and the latest videos from your subscriptions</string>
 </resources>

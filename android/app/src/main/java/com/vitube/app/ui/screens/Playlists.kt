@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,6 +100,28 @@ private fun PlayButtons(videos: List<Video>, title: String, audioOnly: Boolean =
     val nav = LocalNav.current
     Button(onClick = { PlayerManager.playQueue(videos, 0, title, audioOnly); nav.watch() }, enabled = videos.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text(" Play all") }
     FilledTonalButton(onClick = { PlayerManager.playQueue(videos.shuffled(), 0, "$title (shuffled)", audioOnly); nav.watch() }, enabled = videos.isNotEmpty()) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+    DownloadAllButton(videos)
+}
+
+/** Downloads every video of the list (pick a quality first). */
+@Composable
+private fun DownloadAllButton(videos: List<Video>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val snackbar = com.vitube.app.ui.LocalSnackbar.current
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        androidx.compose.material3.IconButton(onClick = { open = true }, enabled = videos.isNotEmpty()) { Icon(Icons.Default.Download, "Download all") }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            Text("Download ${videos.size} videos", style = androidx.compose.material3.MaterialTheme.typography.labelMedium, modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            listOf(1080 to "1080p", 720 to "720p", 480 to "480p (smaller)", 0 to "Audio only").forEach { (q, label) ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = {
+                    open = false
+                    com.vitube.app.data.Downloads.enqueueAll(context, videos, q)
+                    snackbar("Downloading ${videos.size} videos · see Library → Downloads")
+                })
+            }
+        }
+    }
 }
 
 /** A YouTube playlist. */

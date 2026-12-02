@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.History
@@ -267,13 +269,22 @@ private fun ProfileBar() {
     var naming by remember { mutableStateOf<String?>(null) } // "new" or a profile id to rename
     var confirmDelete by remember { mutableStateOf(false) }
     val current = lib.profiles.firstOrNull { it.id == lib.activeProfile }
-    fun switched() { com.vitube.app.data.Discover.invalidate() }
+    fun switched() { com.vitube.app.data.Discover.invalidate(); com.vitube.app.data.KidsGuard.check() }
+    // Leaving or changing a kids profile needs its PIN.
+    var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var kidsCreate by remember { mutableStateOf(false) }
+    var kidsSettings by remember { mutableStateOf(false) }
+    fun guarded(action: () -> Unit) { if (current?.kids == true) pinFor = action else action() }
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         com.vitube.app.ui.components.Avatar(null, current?.name ?: "Me", 40.dp)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(current?.name ?: "Me", style = MaterialTheme.typography.titleMedium)
-            Text("Taste profile · own history & recommendations", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (current?.kids == true) "Kids profile · " + (if (current.dailyLimitMin > 0) "${com.vitube.app.data.KidsGuard.usedSeconds(current.id) / 60} of ${current.dailyLimitMin} min today" else "no time limit")
+                else "Taste profile · own history & recommendations",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         androidx.compose.foundation.layout.Box {
             TextButton(onClick = { menu = true }) { Text("Switch") }
@@ -282,14 +293,16 @@ private fun ProfileBar() {
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(p.name) },
                         leadingIcon = { if (p.id == lib.activeProfile) Icon(Icons.Default.Check, null) },
-                        onClick = { menu = false; app.library.switchProfile(p.id); switched(); snackbar("Switched to ${p.name}") },
+                        onClick = { menu = false; if (p.id != lib.activeProfile) guarded { app.library.switchProfile(p.id); switched(); snackbar("Switched to ${p.name}") } },
                     )
                 }
                 androidx.compose.material3.HorizontalDivider()
-                androidx.compose.material3.DropdownMenuItem(text = { Text("New profile…") }, leadingIcon = { Icon(Icons.Default.Add, null) }, onClick = { menu = false; naming = "new" })
-                androidx.compose.material3.DropdownMenuItem(text = { Text("Rename “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; naming = lib.activeProfile })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("New profile…") }, leadingIcon = { Icon(Icons.Default.Add, null) }, onClick = { menu = false; guarded { naming = "new" } })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("New kids profile…") }, leadingIcon = { Icon(Icons.Default.ChildCare, null) }, onClick = { menu = false; guarded { kidsCreate = true } })
+                if (current?.kids == true) androidx.compose.material3.DropdownMenuItem(text = { Text("Kids settings") }, leadingIcon = { Icon(Icons.Default.Lock, null) }, onClick = { menu = false; guarded { kidsSettings = true } })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Rename “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; guarded { naming = lib.activeProfile } })
                 if (lib.activeProfile != "default") {
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; confirmDelete = true })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete “${current?.name}”") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; guarded { confirmDelete = true } })
                 }
             }
         }
@@ -314,6 +327,12 @@ private fun ProfileBar() {
             dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
         )
     }
+    pinFor?.let { action -> PinDialog("Enter the kids profile PIN", onDismiss = { pinFor = null }) { pin -> if (com.vitube.app.data.KidsGuard.pinOk(pin)) { pinFor = null; action() } else snackbar("Wrong PIN") } }
+    if (kidsCreate) KidsCreateDialog(onDismiss = { kidsCreate = false }) { name, pin, limit ->
+        kidsCreate = false
+        app.library.createKidsProfile(name, pin, limit); switched(); snackbar("Kids profile ready")
+    }
+    if (kidsSettings && current != null) KidsSettingsDialog(current) { kidsSettings = false }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -323,4 +342,91 @@ private fun ProfileBar() {
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
+}
+
+
+/** Asks for a 4-digit PIN. */
+@Composable
+fun PinDialog(title: String, onDismiss: () -> Unit, onPin: (String) -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                pin, { pin = it.filter(Char::isDigit).take(6) }, singleLine = true, placeholder = { Text("PIN") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onPin(pin) }, enabled = pin.length >= 4) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private val LIMITS = listOf(0 to "No limit", 30 to "30 min", 60 to "1 hour", 90 to "1½ hours", 120 to "2 hours")
+
+@Composable
+private fun KidsCreateDialog(onDismiss: () -> Unit, onCreate: (String, String, Int) -> Unit) {
+    var name by remember { mutableStateOf("Kids") }
+    var pin by remember { mutableStateOf("") }
+    var limit by remember { mutableStateOf(60) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New kids profile") },
+        text = {
+            Column {
+                Text(
+                    "A separate profile with its own history, a daily time limit, channels you block for it, and no comments or Shorts. Leaving it or changing it needs the PIN.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
+                )
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") })
+                OutlinedTextField(
+                    pin, { pin = it.filter(Char::isDigit).take(6) }, singleLine = true, label = { Text("Parent PIN (4–6 digits)") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Text("Daily limit", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(LIMITS) { (m, label) -> androidx.compose.material3.FilterChip(limit == m, { limit = m }, { Text(label) }) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onCreate(name.trim(), pin, limit) }, enabled = pin.length >= 4) { Text("Create") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun KidsSettingsDialog(p: com.vitube.app.data.Profile, onDismiss: () -> Unit) {
+    val lib by app.library.state.collectAsStateWithLifecycle()
+    val cur = lib.profiles.firstOrNull { it.id == p.id } ?: p
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kids settings · ${cur.name}") },
+        text = {
+            Column {
+                Text("Daily limit", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 4.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(LIMITS) { (m, label) -> androidx.compose.material3.FilterChip(cur.dailyLimitMin == m, { app.library.updateProfile(cur.id) { it.copy(dailyLimitMin = m) }; com.vitube.app.data.KidsGuard.check() }, { Text(label) }) }
+                }
+                Text(
+                    "Watched today: ${com.vitube.app.data.KidsGuard.usedSeconds(cur.id) / 60} min", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Hide Shorts", modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(cur.hideShorts, { v -> app.library.updateProfile(cur.id) { it.copy(hideShorts = v) } })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Blocked channels: ${cur.blocked.size}", modifier = Modifier.weight(1f))
+                    if (cur.blocked.isNotEmpty()) TextButton(onClick = { app.library.updateProfile(cur.id) { it.copy(blocked = emptySet()) } }) { Text("Unblock all") }
+                }
+                Text("Block a channel with ⋮ → Block on any of its videos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { com.vitube.app.data.KidsGuard.unlockToday(cur.id) }, modifier = Modifier.padding(top = 4.dp)) { Text("No limit for the rest of today") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }

@@ -115,6 +115,53 @@ object Downloads {
         save()
     }
 
+    private fun choiceOf(item: DownloadItem) = DownloadChoice(
+        item.key.substringAfterLast('-'), item.label, item.audioOnly,
+        item.label.removeSuffix("p").toIntOrNull() ?: 1080, !item.label.contains("standard"),
+    )
+
+    private fun schedule(context: Context, item: DownloadItem) {
+        val c = choiceOf(item)
+        val req = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(workDataOf("key" to item.key, "id" to item.video.id, "audio" to c.audioOnly, "quality" to c.quality, "high" to c.highAudio))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("dl-${item.key}", ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** Pauses a download; what's already downloaded is kept, so Resume continues from there. */
+    fun pause(context: Context, item: DownloadItem) {
+        update(item.key) { it.copy(status = "paused") }
+        WorkManager.getInstance(context).cancelUniqueWork("dl-${item.key}")
+    }
+
+    fun resume(context: Context, item: DownloadItem) {
+        update(item.key) { it.copy(status = "queued", error = null) }
+        schedule(context, item)
+    }
+
+    fun pauseAll(context: Context) = _items.value.filter { it.status in setOf("queued", "downloading") }.forEach { pause(context, it) }
+    fun resumeAll(context: Context) = _items.value.filter { it.status == "paused" || it.status == "failed" }.forEach { resume(context, it) }
+
+    /** Downloads every video of a playlist at up to [quality] (0 = audio only). */
+    fun enqueueAll(context: Context, videos: List<Video>, quality: Int) {
+        val choice = if (quality == 0) DownloadChoice("ah", "Audio only · high quality", audioOnly = true, highAudio = true)
+        else DownloadChoice("v$quality", "${quality}p", audioOnly = false, quality = quality)
+        videos.filterNot { v -> _items.value.any { it.video.id == v.id && it.status == "done" } }.forEach { enqueue(context, it, choice) }
+    }
+
+    /** Downloads of videos you've watched to the end (90 %+). */
+    fun watched(): List<DownloadItem> = _items.value.filter { it.status == "done" && com.vitube.app.ViTubeApp.instance.library.progressRatio(it.video.id) >= 0.9f }
+
+    private fun prefs(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    fun autoDeleteWatched(context: Context) = prefs(context).getBoolean("autoDeleteWatched", false)
+    fun setAutoDeleteWatched(context: Context, on: Boolean) = prefs(context).edit().putBoolean("autoDeleteWatched", on).apply()
+
+    /** Called when a video finishes: removes its download if "Delete after watching" is on. */
+    fun onWatched(context: Context, videoId: String) {
+        if (!autoDeleteWatched(context)) return
+        _items.value.filter { it.video.id == videoId && it.status == "done" }.forEach { delete(context, it) }
+    }
+
     fun forVideo(id: String) = _items.value.firstOrNull { it.video.id == id && it.status == "done" }
 
     fun ensureChannel(context: Context) {
@@ -252,11 +299,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             notify(key, title, "Download complete", null)
             Result.success()
         } catch (e: Exception) {
+            // Paused or cancelled: keep the partial files so the download can resume.
+            if (isStopped) return@withContext Result.failure()
             Downloads.update(key) { it.copy(status = "failed", error = e.message ?: e.javaClass.simpleName) }
-            if (runAttemptCount < 2 && e is java.io.IOException) Result.retry() else Result.failure()
-        } finally {
             tmp.deleteRecursively()
-        }
+            if (runAttemptCount < 2 && e is java.io.IOException) Result.retry() else Result.failure()
+        }.also { if (it is Result.Success) tmp.deleteRecursively() }
     }
 
     private var lastUpdate = 0L
@@ -287,7 +335,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     /** Downloads [url] in ranged 5 MB pieces (YouTube throttles single large requests). */
     private suspend fun fetch(url: String, dest: File, onProgress: suspend (Float) -> Unit) {
         val total = Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()
-        dest.outputStream().use { out ->
+        // Resume: continue after the bytes already on disk.
+        val already = if (total != null && dest.exists()) dest.length().coerceAtMost(total) else 0L
+        if (total != null && already == total) { onProgress(1f); return }
+        java.io.FileOutputStream(dest, already > 0).use { out ->
             if (total == null) {
                 client.newCall(Request.Builder().url(url).header("User-Agent", NetworkDownloader.USER_AGENT).build()).execute().use { res ->
                     if (!res.isSuccessful) error("HTTP ${res.code}")
@@ -296,7 +347,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 onProgress(1f)
                 return
             }
-            var pos = 0L
+            var pos = already
             val chunk = 5L * 1024 * 1024
             while (pos < total) {
                 val end = minOf(total, pos + chunk) - 1
