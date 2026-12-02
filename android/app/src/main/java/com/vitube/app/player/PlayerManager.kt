@@ -63,6 +63,8 @@ data class NowPlaying(
     val sourceKind: String = "",
     /** Set while waiting to retry after a network error. */
     val retrying: Boolean = false,
+    /** A song (YouTube category Music or an auto-generated "- Topic" channel): always starts from the beginning. */
+    val music: Boolean = false,
 )
 
 /** Single app-wide player (shared by the watch screen, mini player and the media notification). */
@@ -257,7 +259,7 @@ object PlayerManager {
             .build()
         val source = ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(appContext)).createMediaSource(media)
         val p = app.library.data.progress[item.video.id]
-        val start = if (p != null && p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) p.positionMs else 0L
+        val start = if (p != null && !isMusic(null, item.video.channelName) && p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) p.positionMs else 0L
         player.setMediaSource(source, start)
         player.repeatMode = Player.REPEAT_MODE_OFF
         player.prepare()
@@ -341,6 +343,7 @@ object PlayerManager {
                     chapters = YouTube.chapters(info),
                     loading = false,
                     error = null,
+                    music = isMusic(info.category, full.channelName),
                 )
                 val qualities = DashBuilder.qualities(info)
                 val wanted = sessionQuality ?: settings.maxQuality
@@ -352,7 +355,7 @@ object PlayerManager {
                     ?: error("No playable stream found")
                 _now.value = _now.value?.copy(sourceKind = kind)
                 var start = startMs ?: 0L
-                if (startMs == null && settings.resume && !full.isShort) {
+                if (startMs == null && settings.resume && !full.isShort && _now.value?.music != true) {
                     app.library.data.progress[video.id]?.let { p ->
                         if (p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) start = p.positionMs
                     }
@@ -534,10 +537,12 @@ object PlayerManager {
         }
     }
 
+    private fun isMusic(category: String?, channel: String) = category.equals("Music", ignoreCase = true) || channel.endsWith(" - Topic")
+
     fun saveProgress() {
         if (!::player.isInitialized) return
         val cur = _now.value ?: return
-        if (cur.video.isShort || cur.video.isLive) return
+        if (cur.video.isShort || cur.video.isLive || cur.music) return
         val dur = player.duration
         val pos = player.currentPosition
         if (dur > 0 && pos > 3000 && !app.settings.value.pauseHistory) app.library.setProgress(cur.video.id, pos, dur)

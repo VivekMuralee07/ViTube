@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -167,6 +168,7 @@ fun SongMenu(song: Video, extra: List<SongAction> = emptyList()) {
                 },
             )
             DropdownMenuItem(text = { Text("Start radio") }, leadingIcon = { Icon(Icons.Default.Radio, null) }, onClick = { open = false; MusicPlayer.startRadio(song); UiEvents.openNowPlaying() })
+            if (Music.artist(song).isNotBlank()) DropdownMenuItem(text = { Text("More from ${Music.artist(song)}") }, leadingIcon = { Icon(Icons.Default.Person, null) }, onClick = { open = false; UiEvents.search(Music.artist(song)) })
             DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = { open = false; share(context, song) })
             DropdownMenuItem(text = { Text("Watch video in ViTube") }, leadingIcon = { Icon(Icons.Default.OndemandVideo, null) }, onClick = { open = false; openInViTube(context, song) })
         }

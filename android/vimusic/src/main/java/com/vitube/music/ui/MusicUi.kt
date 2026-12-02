@@ -1,6 +1,10 @@
 package com.vitube.music.ui
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -60,6 +64,9 @@ object UiEvents {
     val nowPlaying = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
     val settings = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val searches = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Opens Search for [query] (and closes Now Playing). */
+    fun search(query: String) { searches.tryEmit(query) }
     fun openNowPlaying() { nowPlaying.tryEmit(Unit) }
     fun openSettings() { settings.tryEmit(Unit) }
     fun message(text: String) { messages.tryEmit(text) }
@@ -88,6 +95,7 @@ fun MusicUi() {
 
         LaunchedEffect(Unit) { UiEvents.nowPlaying.collect { showNow = true; UiEvents.nowPlaying.resetReplayCache() } }
         LaunchedEffect(Unit) { UiEvents.settings.collect { showSettings = true } }
+        LaunchedEffect(Unit) { UiEvents.searches.collect { q -> showNow = false; nav.navigate("search?q=${Uri.encode(q)}") } }
         LaunchedEffect(Unit) { UiEvents.messages.collect { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } } }
         LaunchedEffect(Unit) { MusicPlayer.messages.collect { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } } }
         LaunchedEffect(Unit) {
@@ -146,11 +154,20 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
     val data by store.state.collectAsStateWithLifecycle()
     val updater = MusicApp.instance.updater
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportJson().toByteArray()) } }
+            .onSuccess { UiEvents.message("Library backed up") }.onFailure { UiEvents.message("Backup failed: ${it.message}") }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching { context.contentResolver.openInputStream(uri)!!.use { store.importJson(it.readBytes().decodeToString()) } }
+            .onSuccess { UiEvents.message("Restored · $it playlists") }.onFailure { UiEvents.message("That isn't a ViMusic backup") }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Theme", style = MaterialTheme.typography.titleSmall)
                 SingleChoiceSegmentedButtonRow(Modifier.padding(vertical = 8.dp)) {
                     ThemeMode.entries.forEachIndexed { i, m ->
@@ -162,8 +179,24 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     supportingContent = { Text("For downloads; streaming always uses the best available") },
                     trailingContent = { Switch(data.highQuality, { v -> store.edit { it.copy(highQuality = v) } }) },
                 )
+                ListItem(
+                    headlineContent = { Text("Skip silence") },
+                    supportingContent = { Text("Cut quiet gaps at the start and end of songs") },
+                    trailingContent = { Switch(data.skipSilence, { v -> MusicPlayer.setSkipSilence(v) }) },
+                )
+                ListItem(headlineContent = { Text("Show lyrics first") }, supportingContent = { Text("Now Playing opens on the lyrics") }, trailingContent = { Switch(data.lyricsFirst, { v -> store.edit { it.copy(lyricsFirst = v) } }) })
                 ListItem(headlineContent = { Text("Pause listening history") }, trailingContent = { Switch(data.pauseHistory, { v -> store.edit { it.copy(pauseHistory = v) } }) })
                 ListItem(headlineContent = { Text("Check for updates automatically") }, trailingContent = { Switch(data.autoUpdate, { v -> store.edit { it.copy(autoUpdate = v) } }) })
+                ListItem(
+                    headlineContent = { Text("Back up library") },
+                    supportingContent = { Text("Save playlists, likes and history to a file") },
+                    modifier = Modifier.clickable { backup.launch("ViMusic-backup.json") },
+                )
+                ListItem(
+                    headlineContent = { Text("Restore from backup") },
+                    supportingContent = { Text("Adds the backup's playlists, likes and history") },
+                    modifier = Modifier.clickable { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                )
                 ListItem(
                     headlineContent = { Text("Check for updates") },
                     supportingContent = { Text("Installed: ${updater.currentVersion}") },

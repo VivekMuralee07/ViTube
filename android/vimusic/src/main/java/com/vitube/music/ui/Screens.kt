@@ -159,6 +159,8 @@ fun HomeScreen(nav: (String) -> Unit) {
             }
         }
         item { Shelf("Listen again", data.history.take(20)) { i -> playFrom(data.history, i, "Listen again") } }
+        val top = store.topSongs(data)
+        if (top.size >= 3) item { Shelf("Your top songs", top, "Play all" to { playFrom(top, 0, "Your top songs") }) { i -> playFrom(top, i, "Your top songs") } }
         if (data.playlists.isNotEmpty()) item {
             SectionTitle("Your playlists", "See all" to { nav("library") })
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
