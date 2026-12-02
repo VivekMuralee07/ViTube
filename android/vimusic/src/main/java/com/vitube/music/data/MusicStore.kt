@@ -50,6 +50,27 @@ data class MusicData(
     val skipSilence: Boolean = false,
     /** Open Now Playing on the lyrics view. */
     val lyricsFirst: Boolean = false,
+    /** Plays this month (song id → plays) and which month they belong to ("2026-12"). */
+    val monthCounts: Map<String, Int> = emptyMap(),
+    val month: String = "",
+    /** When each song was last played. */
+    val lastPlayed: Map<String, Long> = emptyMap(),
+    /** When each song was added to each playlist ("playlistId|songId" → time), for sorting by date added. */
+    val addedAt: Map<String, Long> = emptyMap(),
+    // sound
+    val eqEnabled: Boolean = false,
+    /** Equalizer preset index, or -1 for custom band levels. */
+    val eqPreset: Int = -1,
+    /** Custom band levels in millibels. */
+    val eqBands: List<Int> = emptyList(),
+    /** Bass boost strength 0..1000. */
+    val bassBoost: Int = 0,
+    /** Level out loud and quiet songs. */
+    val normalize: Boolean = false,
+    /** Crossfade between songs, in seconds (0 = off). */
+    val crossfade: Int = 0,
+    /** Offline mode: only downloaded songs are shown and played. */
+    val offlineMode: Boolean = false,
 )
 
 /** ViMusic's library, stored privately on the phone as a JSON file. */
@@ -87,10 +108,29 @@ class MusicStore(context: Context) {
             d.copy(
                 history = (listOf(s) + d.history.filterNot { it.id == s.id }).take(500),
                 playCounts = (d.playCounts + (s.id to (d.playCounts[s.id] ?: 0) + 1)).let { m -> if (m.size > 2000) m.entries.sortedByDescending { it.value }.take(1500).associate { it.toPair() } else m },
+                month = thisMonth(),
+                monthCounts = (if (d.month == thisMonth()) d.monthCounts else emptyMap()).let { m -> m + (s.id to (m[s.id] ?: 0) + 1) },
+                lastPlayed = (d.lastPlayed + (s.id to System.currentTimeMillis())).let { m -> if (m.size > 3000) m.entries.sortedByDescending { it.value }.take(2000).associate { it.toPair() } else m },
             )
         }
     }
-    fun clearHistory() = edit { it.copy(history = emptyList(), playCounts = emptyMap()) }
+    fun clearHistory() = edit { it.copy(history = emptyList(), playCounts = emptyMap(), monthCounts = emptyMap(), lastPlayed = emptyMap()) }
+
+    private fun thisMonth() = java.time.YearMonth.now().toString()
+
+    /** Most played this month. */
+    fun monthTop(d: MusicData = data, limit: Int = 50): List<Video> {
+        if (d.month != thisMonth()) return emptyList()
+        return d.history.filter { (d.monthCounts[it.id] ?: 0) >= 1 }.sortedByDescending { d.monthCounts[it.id] ?: 0 }.take(limit)
+    }
+
+    /** Liked songs you haven't played for a month. */
+    fun forgottenFavourites(d: MusicData = data, limit: Int = 50): List<Video> {
+        val cutoff = System.currentTimeMillis() - 30L * 86_400_000
+        return d.liked.filter { (d.lastPlayed[it.id] ?: 0L) < cutoff }.take(limit)
+    }
+
+    fun isDownloaded(id: String, d: MusicData = data) = d.downloads.any { it.song.id == id }
 
     /** Most played songs (that are still in the history), most played first. */
     fun topSongs(d: MusicData = data, limit: Int = 30): List<Video> =
@@ -126,8 +166,10 @@ class MusicStore(context: Context) {
     fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name) }
     fun deletePlaylist(id: String) = edit { d -> d.copy(playlists = d.playlists.filterNot { it.id == id }) }
     fun inPlaylist(id: String, songId: String) = playlist(id)?.songs?.any { it.id == songId } == true
-    fun togglePlaylistSong(id: String, s: Video) = editPlaylist(id) { p ->
-        if (p.songs.any { it.id == s.id }) p.copy(songs = p.songs.filterNot { it.id == s.id }) else p.copy(songs = p.songs + s)
+    fun togglePlaylistSong(id: String, s: Video) {
+        val adding = !inPlaylist(id, s.id)
+        editPlaylist(id) { p -> if (!adding) p.copy(songs = p.songs.filterNot { it.id == s.id }) else p.copy(songs = p.songs + s) }
+        if (adding) edit { d -> d.copy(addedAt = d.addedAt + ("$id|${s.id}" to System.currentTimeMillis())) }
     }
     fun removeFromPlaylist(id: String, songId: String) = editPlaylist(id) { p -> p.copy(songs = p.songs.filterNot { it.id == songId }) }
     fun moveInPlaylist(id: String, from: Int, to: Int) = editPlaylist(id) { p ->

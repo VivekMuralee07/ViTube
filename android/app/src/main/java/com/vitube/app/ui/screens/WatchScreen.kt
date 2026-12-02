@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -193,14 +195,37 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
     // Pinch to zoom: 1× (whole picture) up to 4×. "Fill" crops the video to cover the screen.
     var zoom by remember { mutableFloatStateOf(1f) }
     var fill by remember { mutableStateOf(false) }
+    // Drag position of a zoomed video (in pixels).
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
     fun applyZoom(view: PlayerView?) {
         val frame = view?.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+        // Keep the picture covering the screen: you can drag only as far as the zoomed edges.
+        val maxX = (zoom - 1f) * frame.width / 2f
+        val maxY = (zoom - 1f) * frame.height / 2f
+        panX = panX.coerceIn(-maxX, maxX); panY = panY.coerceIn(-maxY, maxY)
         frame.scaleX = zoom; frame.scaleY = zoom
+        frame.translationX = panX; frame.translationY = panY
         view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+    // Seek-bar scrubbing (for the preview thumbnail): position being dragged to, or null.
+    var scrubMs by remember { mutableStateOf<Long?>(null) }
+    val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    // Brightness set by swiping is only for this player: back to the system level when it closes.
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } }
+        }
+    }
+    LaunchedEffect(now?.chapters, playerView) {
+        // Chapter marks on the seek bar.
+        val marks = now?.chapters.orEmpty().map { it.startSec * 1000L }.filter { it > 0 }
+        playerView?.setExtraAdGroupMarkers(marks.toLongArray(), BooleanArray(marks.size))
     }
 
     // Hide the "+10 s" / "2×" hint shortly after it appears.
-    LaunchedEffect(hint) { if (hint != null && hint?.startsWith("2×") != true) { delay(700); hint = null } }
+    LaunchedEffect(hint) { if (hint != null && hint?.startsWith("2×") != true && hint?.startsWith("Release") != true) { delay(700); hint = null } }
 
     Box(modifier) {
         AndroidView(
@@ -220,6 +245,26 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                     var holding = false
                     var savedSpeed = 1f
                     var pinched = false
+                    // One-finger drags: pan a zoomed video; in full screen, brightness (left) / volume (right) / swipe down to exit.
+                    val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+                    val audio = ctx.getSystemService(android.media.AudioManager::class.java)
+                    var downX = 0f; var downY = 0f; var lastX = 0f; var lastY = 0f
+                    var drag = 0 // 0 none, 1 pan, 2 brightness, 3 volume, 4 exit/enter full screen
+                    var startLevel = 0f
+                    fun currentBrightness(): Float {
+                        val b = activity?.window?.attributes?.screenBrightness ?: -1f
+                        if (b >= 0f) return b
+                        return runCatching { android.provider.Settings.System.getInt(ctx.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f)
+                    }
+                    findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.let { bar ->
+                        bar.setAdMarkerColor(0xCCFFFFFF.toInt())
+                        bar.setPlayedAdMarkerColor(0x99FFFFFF.toInt())
+                        bar.addListener(object : androidx.media3.ui.TimeBar.OnScrubListener {
+                            override fun onScrubStart(timeBar: androidx.media3.ui.TimeBar, position: Long) { scrubMs = position }
+                            override fun onScrubMove(timeBar: androidx.media3.ui.TimeBar, position: Long) { scrubMs = position }
+                            override fun onScrubStop(timeBar: androidx.media3.ui.TimeBar, position: Long, canceled: Boolean) { scrubMs = null }
+                        })
+                    }
                     val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                         override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
                             if (locked.value) return false
@@ -229,7 +274,7 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                             return true
                         }
                         override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
-                            if (zoom < 1.1f) zoom = 1f // snap back to the whole picture
+                            if (zoom < 1.1f) { zoom = 1f; panX = 0f; panY = 0f } // snap back to the whole picture
                             applyZoom(this@apply)
                             hint = if (zoom == 1f) "Original size" else "Zoom %.1f×".format(zoom)
                         }
@@ -257,10 +302,52 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                     })
                     setOnTouchListener { _, ev ->
                         scaler.onTouchEvent(ev)
-                        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) pinched = false
+                        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                            pinched = false; drag = 0
+                            downX = ev.x; downY = ev.y; lastX = ev.x; lastY = ev.y
+                        }
                         if (ev.pointerCount > 1 || scaler.isInProgress) pinched = true
-                        // The whole gesture counts as a pinch, so lifting the last finger doesn't toggle the controls.
-                        val pinching = pinched
+                        if (!pinched && !locked.value && ev.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+                            val dx = ev.x - downX; val dy = ev.y - downY
+                            if (drag == 0 && (kotlin.math.abs(dx) > slop * 1.5f || kotlin.math.abs(dy) > slop * 1.5f)) {
+                                val vertical = kotlin.math.abs(dy) > kotlin.math.abs(dx)
+                                drag = when {
+                                    zoom > 1f -> 1
+                                    isFullscreen && vertical && downX < width * 0.4f -> 2.also { startLevel = currentBrightness() }
+                                    isFullscreen && vertical && downX > width * 0.6f -> 3.also { startLevel = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() }
+                                    vertical && ((isFullscreen && dy > 0) || (!isFullscreen && dy < 0)) -> 4
+                                    else -> 0
+                                }
+                                if (drag != 0) {
+                                    // A drag, not a tap or a long press.
+                                    detector.onTouchEvent(android.view.MotionEvent.obtain(ev).apply { action = android.view.MotionEvent.ACTION_CANCEL })
+                                    if (holding) { holding = false; PlayerManager.player.setPlaybackSpeed(savedSpeed) }
+                                }
+                            }
+                            when (drag) {
+                                1 -> { panX += ev.x - lastX; panY += ev.y - lastY; applyZoom(this) }
+                                2 -> {
+                                    val level = (startLevel - dy / (height * 0.8f)).coerceIn(0.01f, 1f)
+                                    activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = level } }
+                                    hint = "☀  ${(level * 100).toInt()}%"
+                                }
+                                3 -> {
+                                    val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                                    val v = (startLevel - dy / (height * 0.8f) * max).toInt().coerceIn(0, max)
+                                    audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0)
+                                    hint = "🔊  ${v * 100 / max.coerceAtLeast(1)}%"
+                                }
+                                4 -> hint = if (isFullscreen) "Release to exit full screen" else "Release for full screen"
+                            }
+                            lastX = ev.x; lastY = ev.y
+                        }
+                        if (drag == 4 && ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                            val dy = ev.y - downY
+                            hint = null
+                            if (kotlin.math.abs(dy) > height * 0.15f) onFullscreen(!isFullscreen)
+                        }
+                        // The whole gesture counts as a pinch / drag, so lifting the finger doesn't toggle the controls.
+                        val pinching = pinched || drag != 0
                         if (pinching && holding) { holding = false; PlayerManager.player.setPlaybackSpeed(savedSpeed) }
                         if (!pinching) detector.onTouchEvent(ev)
                         if (holding && (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL)) {
@@ -284,10 +371,12 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
         hint?.let { h ->
             Text(
                 h, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.align(if (h.startsWith("‹")) Alignment.CenterStart else if (h.startsWith("2×") || h.startsWith("Zoom") || h.startsWith("Original")) Alignment.TopCenter else Alignment.CenterEnd)
+                modifier = Modifier.align(if (h.startsWith("‹")) Alignment.CenterStart else if (h.startsWith("+")) Alignment.CenterEnd else Alignment.TopCenter)
                     .padding(24.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+
+        scrubMs?.let { pos -> SeekPreview(now, pos, Modifier.fillMaxSize()) }
 
         if (now?.retrying == true) {
             Text(
@@ -331,11 +420,11 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                         DropdownMenuItem(
                             text = { Text(if (fill) "Fit to screen" else "Zoom to fill") },
                             leadingIcon = { Icon(if (fill) Icons.Default.FitScreen else Icons.Default.ZoomOutMap, null) },
-                            onClick = { menuOpen = false; fill = !fill; zoom = 1f; applyZoom(playerView); hint = if (fill) "Zoomed to fill" else "Original size" },
+                            onClick = { menuOpen = false; fill = !fill; zoom = 1f; panX = 0f; panY = 0f; applyZoom(playerView); hint = if (fill) "Zoomed to fill" else "Original size" },
                         )
                         if (zoom > 1f) DropdownMenuItem(
                             text = { Text("Reset zoom") }, leadingIcon = { Icon(Icons.Default.ZoomIn, null) },
-                            onClick = { menuOpen = false; zoom = 1f; applyZoom(playerView); hint = "Original size" },
+                            onClick = { menuOpen = false; zoom = 1f; panX = 0f; panY = 0f; applyZoom(playerView); hint = "Original size" },
                         )
                         DropdownMenuItem(text = { Text("Stats for nerds") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { menuOpen = false; statsOpen = true })
                         DropdownMenuItem(text = { Text("Lock screen") }, leadingIcon = { Icon(Icons.Default.Lock, null) }, onClick = {
@@ -758,7 +847,7 @@ private fun linkify(text: String, onSeek: (Int) -> Unit): AnnotatedString {
 
 // ───────── comments ─────────
 @Composable
-private fun CommentsSheet(videoId: String) {
+internal fun CommentsSheet(videoId: String) {
     val comments = remember(videoId) { mutableStateListOf<Comment>() }
     var next by remember(videoId) { mutableStateOf<(suspend () -> Paged<Comment>)?>(null) }
     var count by remember(videoId) { mutableIntStateOf(-1) }
@@ -845,4 +934,62 @@ private fun CommentItem(c: Comment, reply: Boolean) {
             }
         }
     }
+}
+
+/** Thumbnail of the frame at [positionMs] (from YouTube's storyboard images) and the chapter, shown while dragging the seek bar. */
+@Composable
+private fun SeekPreview(now: com.vitube.app.player.NowPlaying?, positionMs: Long, modifier: Modifier) {
+    val context = LocalContext.current
+    val frames = remember(now?.info) { now?.info?.previewFrames.orEmpty().filter { it.urls.isNotEmpty() }.maxByOrNull { it.frameWidth } }
+    val bounds = remember(frames, positionMs) { frames?.let { runCatching { it.getFrameBoundsAt(positionMs) }.getOrNull() } }
+    val url = bounds?.let { frames?.urls?.getOrNull(it[0]) }
+    var sheet by remember { mutableStateOf<Pair<String, androidx.compose.ui.graphics.ImageBitmap>?>(null) }
+    LaunchedEffect(url) {
+        if (url == null || sheet?.first == url) return@LaunchedEffect
+        val bmp = previewCache[url] ?: runCatching {
+            val req = coil3.request.ImageRequest.Builder(context).data(url).build()
+            val result = coil3.SingletonImageLoader.get(context).execute(req) as? coil3.request.SuccessResult
+            result?.image?.let { img ->
+                // Copy into a software bitmap so a part of it can be drawn.
+                val b = android.graphics.Bitmap.createBitmap(img.width, img.height, android.graphics.Bitmap.Config.ARGB_8888)
+                img.draw(android.graphics.Canvas(b))
+                b.asImageBitmap()
+            }
+        }.getOrNull()?.also { previewCache[url] = it }
+        if (bmp != null) sheet = url to bmp
+    }
+    val chapter = now?.chapters.orEmpty().lastOrNull { it.startSec * 1000L <= positionMs }?.title
+    val duration = PlayerManager.player.duration.takeIf { it > 0 } ?: 1L
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val w = 168.dp
+        val x = ((maxWidth - w) * (positionMs.toFloat() / duration).coerceIn(0f, 1f))
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(bottom = 64.dp).offset(x = x).width(w),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val img = sheet?.takeIf { it.first == url }?.second
+            if (img != null && bounds != null) {
+                androidx.compose.foundation.Canvas(
+                    Modifier.fillMaxWidth().aspectRatio((bounds[3] - bounds[1]).toFloat() / (bounds[4] - bounds[2]).coerceAtLeast(1))
+                        .clip(RoundedCornerShape(8.dp)).background(Color.Black),
+                ) {
+                    drawImage(
+                        img,
+                        srcOffset = androidx.compose.ui.unit.IntOffset(bounds[1], bounds[2]),
+                        srcSize = androidx.compose.ui.unit.IntSize(bounds[3] - bounds[1], bounds[4] - bounds[2]),
+                        dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                    )
+                }
+            }
+            Text(
+                listOfNotNull(Fmt.duration(positionMs / 1000).ifBlank { "0:00" }, chapter).joinToString("  ·  "),
+                color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+private val previewCache = object : LinkedHashMap<String, androidx.compose.ui.graphics.ImageBitmap>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, androidx.compose.ui.graphics.ImageBitmap>?) = size > 12
 }

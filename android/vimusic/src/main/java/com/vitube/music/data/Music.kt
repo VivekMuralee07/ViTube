@@ -28,6 +28,30 @@ object Music {
 
     suspend fun search(query: String) = YouTube.musicSearch(query)
 
+    /** Albums, singles, artists or playlists from YouTube Music search. */
+    suspend fun searchAlbums(query: String) = YouTube.musicSearch(query, "music_albums").items.filterIsInstance<Item.P>().map { it.playlist }
+    suspend fun searchPlaylists(query: String) = YouTube.musicSearch(query, "music_playlists").items.filterIsInstance<Item.P>().map { it.playlist }
+    suspend fun searchArtists(query: String) = YouTube.musicSearch(query, "music_artists").items.filterIsInstance<Item.C>().map { it.channel }
+
+    /** All songs of an album (or any playlist), up to 300. */
+    suspend fun album(id: String): Pair<com.vitube.app.data.PlaylistRef, List<Video>> {
+        val (ref, _, first) = YouTube.playlist(id)
+        val songs = first.items.toMutableList()
+        var next = first.next
+        while (next != null && songs.size < 300) { val p = next(); songs += p.items; next = p.next }
+        return ref to songs.distinctBy { it.id }
+    }
+
+    /** An artist's page: top songs and albums / singles, found through YouTube Music search. */
+    suspend fun artistPage(name: String): Pair<List<Video>, List<com.vitube.app.data.PlaylistRef>> = coroutineScope {
+        val key = name.lowercase().trim()
+        val songs = async { runCatching { search(name).items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) }
+        val albums = async { runCatching { searchAlbums(name) }.getOrDefault(emptyList()) }
+        val s = songs.await().let { all -> all.filter { artist(it).lowercase().contains(key) }.ifEmpty { all } }
+        val a = albums.await().let { all -> all.filter { it.uploader.lowercase().contains(key) }.ifEmpty { all } }
+        s to a
+    }
+
     private val officialCache = HashMap<String, Video>()
     private val NOT_OFFICIAL = Regex("""(?i)\blyrics?\b|lyrical|karaoke|\(audio\)|\[audio\]|official audio|audio only|visuali[sz]er|slowed|reverb|\b8d\b|sped ?up|nightcore|bass boosted|\bcover\b|\bremix\b|\blive\b|instrumental|ringtone|status""")
     private val OFFICIAL = Regex("""(?i)official (music )?video|\bm/?v\b|full video|video song|official 4k""")

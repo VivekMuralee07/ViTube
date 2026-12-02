@@ -28,6 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -50,7 +53,19 @@ fun HistoryScreen() {
     val settings by app.settings.state.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
-    val entries = lib.history.filter { query.isBlank() || it.video.title.contains(query, true) || it.video.channelName.contains(query, true) }
+    var range by remember { mutableStateOf(0) } // 0 all, 1 today, 2 week, 3 month
+    var channel by remember { mutableStateOf<String?>(null) }
+    var channelMenu by remember { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+    val startOfToday = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val since = when (range) { 1 -> startOfToday; 2 -> now - 7 * 86_400_000L; 3 -> now - 30 * 86_400_000L; else -> 0L }
+    val topChannels = androidx.compose.runtime.remember(lib.history) {
+        lib.history.groupingBy { it.video.channelName }.eachCount().filterKeys { it.isNotBlank() }.entries.sortedByDescending { it.value }.take(30).map { it.key }
+    }
+    val entries = lib.history.filter {
+        it.watchedAt >= since && (channel == null || it.video.channelName == channel) &&
+            (query.isBlank() || it.video.title.contains(query, true) || it.video.channelName.contains(query, true))
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
@@ -62,12 +77,40 @@ fun HistoryScreen() {
             query, { query = it }, placeholder = { Text("Search history") }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
             shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            val labels = listOf("All", "Today", "This week", "This month")
+            items(labels.size) { i -> androidx.compose.material3.FilterChip(range == i, { range = i }, { Text(labels[i]) }) }
+            item {
+                androidx.compose.foundation.layout.Box {
+                    androidx.compose.material3.FilterChip(
+                        channel != null, { channelMenu = true },
+                        { Text(channel ?: "Channel", maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+                    )
+                    androidx.compose.material3.DropdownMenu(channelMenu, { channelMenu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("All channels") }, onClick = { channel = null; channelMenu = false })
+                        topChannels.forEach { c -> androidx.compose.material3.DropdownMenuItem(text = { Text(c, maxLines = 1) }, onClick = { channel = c; channelMenu = false }) }
+                    }
+                }
+            }
+        }
+        if (channel != null || range != 0 || query.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${entries.size} videos", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (entries.isNotEmpty()) TextButton(onClick = {
+                val ids = entries.map { it.video.id }
+                ids.forEach { app.library.removeHistory(it) }
+                snackbar("Removed ${ids.size} videos from history")
+            }) { Text("Remove these") }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Pause watch history", modifier = Modifier.weight(1f))
             Switch(settings.pauseHistory, { on -> app.settings.update { it.copy(pauseHistory = on) } })
         }
         if (entries.isEmpty()) {
-            EmptyState(Icons.Default.History, if (query.isBlank()) "No watch history" else "No matches", "Videos you watch appear here. History never leaves this phone.")
+            EmptyState(Icons.Default.History, if (query.isBlank() && channel == null && range == 0) "No watch history" else "No matches", "Videos you watch appear here. History never leaves this phone.")
             return@Column
         }
         LazyColumn(Modifier.fillMaxSize()) {
@@ -79,7 +122,12 @@ fun HistoryScreen() {
                     item(key = "d$day") { Text(day, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)) }
                 }
                 item(key = e.video.id) {
-                    VideoRow(e.video, extraMenu = listOf(MenuAction("Remove from history", Icons.Default.Delete) { app.library.removeHistory(e.video.id); snackbar("Removed") }))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            VideoRow(e.video, extraMenu = listOf(MenuAction("Remove from history", Icons.Default.Delete) { app.library.removeHistory(e.video.id); snackbar("Removed") }))
+                        }
+                        IconButton(onClick = { app.library.removeHistory(e.video.id); snackbar("Removed from history") }) { Icon(Icons.Default.Close, "Remove from history") }
+                    }
                 }
             }
         }

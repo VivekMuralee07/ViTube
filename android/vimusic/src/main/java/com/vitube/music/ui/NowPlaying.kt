@@ -192,7 +192,10 @@ fun NowPlaying(onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song?.title?.ifBlank { "Loading…" } ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(song?.let { Music.artist(it) }.orEmpty(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        song?.let { Music.artist(it) }.orEmpty(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(enabled = song != null) { song?.let { UiEvents.openArtist(Music.artist(it)) } },
+                    )
                 }
                 if (song != null) {
                     val liked = data.liked.any { it.id == song.id }

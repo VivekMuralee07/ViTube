@@ -67,6 +67,9 @@ object UiEvents {
     val searches = MutableSharedFlow<String>(extraBufferCapacity = 1)
     /** Opens Search for [query] (and closes Now Playing). */
     fun search(query: String) { searches.tryEmit(query) }
+    val routes = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Opens an artist's page (and closes Now Playing). */
+    fun openArtist(name: String) { if (name.isNotBlank()) routes.tryEmit("artist/${Uri.encode(name)}") }
     fun openNowPlaying() { nowPlaying.tryEmit(Unit) }
     fun openSettings() { settings.tryEmit(Unit) }
     fun message(text: String) { messages.tryEmit(text) }
@@ -96,6 +99,7 @@ fun MusicUi() {
         LaunchedEffect(Unit) { UiEvents.nowPlaying.collect { showNow = true; UiEvents.nowPlaying.resetReplayCache() } }
         LaunchedEffect(Unit) { UiEvents.settings.collect { showSettings = true } }
         LaunchedEffect(Unit) { UiEvents.searches.collect { q -> showNow = false; nav.navigate("search?q=${Uri.encode(q)}") } }
+        LaunchedEffect(Unit) { UiEvents.routes.collect { r -> showNow = false; nav.navigate(r) } }
         LaunchedEffect(Unit) { UiEvents.messages.collect { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } } }
         LaunchedEffect(Unit) { MusicPlayer.messages.collect { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } } }
         LaunchedEffect(Unit) {
@@ -132,8 +136,10 @@ fun MusicUi() {
             ) { padding ->
                 NavHost(nav, startDestination = "home", modifier = Modifier.padding(padding)) {
                     composable("home") { HomeScreen(go) }
-                    composable("search") { SearchScreen("") { nav.popBackStack() } }
-                    composable("search?q={q}") { SearchScreen(Uri.decode(it.arguments?.getString("q").orEmpty())) { nav.popBackStack() } }
+                    composable("search") { SearchScreen("", { nav.popBackStack() }, go) }
+                    composable("search?q={q}") { SearchScreen(Uri.decode(it.arguments?.getString("q").orEmpty()), { nav.popBackStack() }, go) }
+                    composable("artist/{name}") { ArtistScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), go) { nav.popBackStack() } }
+                    composable("album/{id}?title={title}") { AlbumScreen(it.arguments?.getString("id").orEmpty(), Uri.decode(it.arguments?.getString("title").orEmpty())) { nav.popBackStack() } }
                     composable("library") { LibraryScreen(go) }
                     composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
                     composable("list/{kind}") { SpecialList(it.arguments?.getString("kind").orEmpty()) { nav.popBackStack() } }
@@ -155,6 +161,8 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
     val updater = MusicApp.instance.updater
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var soundOpen by remember { mutableStateOf(false) }
+    if (soundOpen) SoundDialog { soundOpen = false }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportJson().toByteArray()) } }
             .onSuccess { UiEvents.message("Library backed up") }.onFailure { UiEvents.message("Backup failed: ${it.message}") }
@@ -177,6 +185,11 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                 ListItem(
                     headlineContent = { Text("Audio quality: Best") },
                     supportingContent = { Text("Always the highest bitrate YouTube offers (Opus ~160 kbps or AAC 128 kbps), for streaming and downloads") },
+                )
+                ListItem(
+                    headlineContent = { Text("Equalizer & sound") },
+                    supportingContent = { Text(listOfNotNull(if (data.eqEnabled) "Equalizer on" else "Equalizer off", if (data.normalize) "levelled volume" else null, if (data.crossfade > 0) "crossfade ${data.crossfade} s" else null).joinToString(" · ")) },
+                    modifier = Modifier.clickable { soundOpen = true },
                 )
                 ListItem(
                     headlineContent = { Text("Skip silence") },

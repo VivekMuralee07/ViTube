@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
@@ -121,6 +124,7 @@ fun HomeScreen(nav: (String) -> Unit) {
     LaunchedEffect(Unit) { Music.loadTrending() }
     LaunchedEffect(data.history.size, trending) { Music.loadRecommendations(data.history) }
 
+    if (data.offlineMode) { OfflineHome(nav); return }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,6 +178,36 @@ fun HomeScreen(nav: (String) -> Unit) {
     }
 }
 
+/** Home while offline: your downloads and the playlists that have downloaded songs. */
+@Composable
+private fun OfflineHome(nav: (String) -> Unit) {
+    val data by store.state.collectAsStateWithLifecycle()
+    val songs = data.downloads.map { it.song }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Header("Offline") {
+                TextButton(onClick = { store.edit { it.copy(offlineMode = false) }; UiEvents.message("Offline mode off") }) { Text("Go online") }
+            }
+        }
+        item {
+            Text(
+                "Offline mode: only downloaded songs play. Turn it off in Library.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        val lists = data.playlists.filter { p -> p.songs.any { s -> store.isDownloaded(s.id, data) } }
+        if (lists.isNotEmpty()) item {
+            SectionTitle("Playlists")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(lists, key = { it.id }) { p -> PlaylistTile(p.name, "${p.songs.count { s -> store.isDownloaded(s.id, data) }} downloaded", p.songs.firstOrNull()) { nav("playlist/${p.id}") } }
+            }
+        }
+        item { SectionTitle("Downloads", if (songs.isNotEmpty()) "Shuffle" to { playFrom(songs.shuffled(), 0, "Downloads") } else null) }
+        if (songs.isEmpty()) item { EmptyMessage("No downloads yet", "Download songs with ⋮ → Download while online.") }
+        itemsIndexed(songs, key = { _, s -> "d" + s.id }) { i, s -> SongRow(s, onClick = { playFrom(songs, i, "Downloads") }) }
+    }
+}
+
 @Composable
 fun PlaylistTile(name: String, subtitle: String, cover: Video?, onClick: () -> Unit) {
     Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
@@ -187,7 +221,7 @@ fun PlaylistTile(name: String, subtitle: String, cover: Video?, onClick: () -> U
 
 // ───────── Search ─────────
 @Composable
-fun SearchScreen(initial: String, back: () -> Unit) {
+fun SearchScreen(initial: String, back: () -> Unit, go: (String) -> Unit = {}) {
     val data by store.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     var text by rememberSaveable { mutableStateOf(initial) }
@@ -210,9 +244,28 @@ fun SearchScreen(initial: String, back: () -> Unit) {
         delay(150)
         suggestions = YouTube.suggestions(text)
     }
+    var tab by rememberSaveable { mutableStateOf(0) } // songs, albums, artists, playlists
+    var albums by remember { mutableStateOf<List<com.vitube.app.data.PlaylistRef>?>(null) }
+    var artists by remember { mutableStateOf<List<com.vitube.app.data.Channel>?>(null) }
+    var playlists by remember { mutableStateOf<List<com.vitube.app.data.PlaylistRef>?>(null) }
+    LaunchedEffect(query, tab) {
+        if (query.isBlank() || data.offlineMode) return@LaunchedEffect
+        when (tab) {
+            1 -> if (albums == null) albums = runCatching { Music.searchAlbums(query) }.getOrDefault(emptyList())
+            2 -> if (artists == null) artists = runCatching { Music.searchArtists(query) }.getOrDefault(emptyList())
+            3 -> if (playlists == null) playlists = runCatching { Music.searchPlaylists(query) }.getOrDefault(emptyList())
+        }
+    }
     LaunchedEffect(query) {
         if (query.isBlank()) return@LaunchedEffect
+        albums = null; artists = null; playlists = null
         results.clear(); next = null; error = null; loading = true
+        if (data.offlineMode) {
+            // Offline: search your downloads.
+            results.addAll(data.downloads.map { it.song }.filter { it.title.contains(query, true) || Music.artist(it).contains(query, true) })
+            loading = false
+            return@LaunchedEffect
+        }
         runCatching { Music.search(query) }
             .onSuccess { p -> results.addAll(p.items.filterIsInstance<Item.V>().map { it.video }); next = p.next }
             .onFailure { error = it.message }
@@ -265,6 +318,20 @@ fun SearchScreen(initial: String, back: () -> Unit) {
             }
             return@Column
         }
+        if (!data.offlineMode) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val labels = listOf("Songs", "Albums", "Artists", "Playlists")
+            items(labels.size) { i -> FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(labels[i]) }, shape = RoundedCornerShape(10.dp)) }
+        }
+        if (tab != 0 && !data.offlineMode) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+                when (tab) {
+                    1 -> albums.let { l -> if (l == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) } else if (l.isEmpty()) item { EmptyMessage("No albums found") } else items(l, key = { "a" + it.id }) { a -> AlbumRow(a, "Album") { go(albumRoute(a)) } } }
+                    2 -> artists.let { l -> if (l == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) } else if (l.isEmpty()) item { EmptyMessage("No artists found") } else items(l, key = { "r" + it.id }) { c -> ArtistRow(c) { go("artist/${android.net.Uri.encode(c.name.removeSuffix(" - Topic"))}") } } }
+                    else -> playlists.let { l -> if (l == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) } else if (l.isEmpty()) item { EmptyMessage("No playlists found") } else items(l, key = { "p" + it.id }) { a -> AlbumRow(a, "Playlist") { go(albumRoute(a)) } } }
+                }
+            }
+            return@Column
+        }
         LazyColumn(state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
             error?.let { e -> item { Text("Search failed: $e", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
             if (results.isNotEmpty()) item {
@@ -298,6 +365,22 @@ fun LibraryScreen(nav: (String) -> Unit) {
         item { LibraryEntry(Icons.Default.Favorite, "Liked songs", "${data.liked.size} songs") { nav("list/liked") } }
         item { LibraryEntry(Icons.Default.DownloadDone, "Downloads", "${data.downloads.size} songs" + if (dl.isNotEmpty()) " · ${dl.size} downloading" else "") { nav("list/downloads") } }
         item { LibraryEntry(Icons.Default.History, "History", "${data.history.size} songs") { nav("list/history") } }
+        item {
+            ListItem(
+                headlineContent = { Text("Offline mode") },
+                supportingContent = { Text(if (data.offlineMode) "Only downloaded songs are shown and played" else "Show only downloaded songs, for flights or poor signal") },
+                leadingContent = { Icon(Icons.Default.CloudOff, null) },
+                trailingContent = { androidx.compose.material3.Switch(data.offlineMode, { v -> store.edit { it.copy(offlineMode = v) }; UiEvents.message(if (v) "Offline mode on" else "Offline mode off") }) },
+            )
+        }
+        item { SectionTitle("Made for you") }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { val l = store.monthTop(data); PlaylistTile("Most played this month", "${l.size} songs", l.firstOrNull()) { nav("list/month") } }
+                item { val l = store.topSongs(data, 100); PlaylistTile("Most played", "${l.size} songs", l.firstOrNull()) { nav("list/top") } }
+                item { val l = store.forgottenFavourites(data); PlaylistTile("Forgotten favourites", "${l.size} songs", l.firstOrNull()) { nav("list/forgotten") } }
+            }
+        }
         item { SectionTitle("Playlists", "New" to { creating = true }) }
         if (data.playlists.isEmpty()) item { EmptyMessage("No playlists yet", "Create one with +, import one with 🔗, or add songs with ⋮ → Add to playlist.") }
         items(data.playlists, key = { it.id }) { p ->
@@ -388,7 +471,7 @@ fun PlaylistScreen(id: String, back: () -> Unit) {
         return
     }
     SongList(
-        title = p.name, songs = p.songs, back = back, subtitle = "Playlist · ${p.songs.size} songs",
+        title = p.name, songs = p.songs, back = back, subtitle = "Playlist · ${p.songs.size} songs", playlistId = p.id,
         headerActions = {
             IconButton(onClick = { AudioDownloads.startAll(context, p.songs); UiEvents.message("Downloading ${p.songs.size} songs") }) { Icon(Icons.Default.Download, "Download all") }
             IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
@@ -422,11 +505,16 @@ fun SpecialList(kind: String, back: () -> Unit) {
             subtitle = "Plays without internet · %.0f MB".format(data.downloads.sumOf { it.size } / 1_048_576.0),
             actionsFor = { _, s -> listOf(SongAction("Remove download", Icons.Default.Delete) { store.removeDownload(s.id) }) },
         )
+        "month" -> SongList("Most played this month", store.monthTop(data), back, subtitle = "Auto playlist · updates as you listen")
+        "top" -> SongList("Most played", store.topSongs(data, 100), back, subtitle = "Auto playlist · your all-time favourites")
+        "forgotten" -> SongList("Forgotten favourites", store.forgottenFavourites(data), back, subtitle = "Liked songs you haven't played for a month")
         else -> SongList("History", data.history, back, headerActions = {
             IconButton(onClick = { store.clearHistory(); UiEvents.message("History cleared") }) { Icon(Icons.Default.DeleteSweep, "Clear history") }
         })
     }
 }
+
+private enum class SortBy(val label: String) { DEFAULT("Default order"), RECENT("Recently added"), TITLE("Title (A–Z)"), ARTIST("Artist (A–Z)"), PLAYS("Most played") }
 
 @Composable
 fun SongList(
@@ -435,16 +523,49 @@ fun SongList(
     back: () -> Unit,
     subtitle: String = "${songs.size} songs",
     headerActions: @Composable () -> Unit = {},
+    playlistId: String? = null,
     actionsFor: (Int, Video) -> List<SongAction> = { _, _ -> emptyList() },
 ) {
     val st by MusicPlayer.state.collectAsStateWithLifecycle()
+    val data by store.state.collectAsStateWithLifecycle()
     var addAll by remember { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(SortBy.DEFAULT) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    // (index in the original list, song): actions like "Move up" keep working on the real order.
+    val shown = remember(songs, sort, filter, data.playCounts, data.addedAt, data.offlineMode, data.downloads) {
+        var l = songs.withIndex().toList()
+        if (data.offlineMode) l = l.filter { store.isDownloaded(it.value.id, data) }
+        if (filter.isNotBlank()) l = l.filter { it.value.title.contains(filter, true) || Music.artist(it.value).contains(filter, true) }
+        when (sort) {
+            SortBy.DEFAULT -> l
+            SortBy.RECENT -> if (playlistId != null) l.sortedByDescending { data.addedAt["$playlistId|${it.value.id}"] ?: it.index.toLong() } else l.reversed()
+            SortBy.TITLE -> l.sortedBy { it.value.title.lowercase() }
+            SortBy.ARTIST -> l.sortedBy { Music.artist(it.value).lowercase() }
+            SortBy.PLAYS -> l.sortedByDescending { data.playCounts[it.value.id] ?: 0 }
+        }
+    }
+    val playable = shown.map { it.value }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.background)))) {
                 Row(Modifier.statusBarsPadding().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     Box(Modifier.weight(1f))
+                    IconButton(onClick = { searching = !searching; if (!searching) filter = "" }) { Icon(Icons.Default.Search, "Search in list") }
+                    Box {
+                        IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
+                        androidx.compose.material3.DropdownMenu(sortMenu, { sortMenu = false }) {
+                            SortBy.entries.forEach { o ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(o.label) },
+                                    trailingIcon = { if (o == sort) Icon(Icons.Default.Check, null) },
+                                    onClick = { sort = o; sortMenu = false },
+                                )
+                            }
+                        }
+                    }
                     headerActions()
                 }
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -454,18 +575,26 @@ fun SongList(
                     Column(Modifier.padding(start = 16.dp)) {
                         Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (data.offlineMode && shown.size < songs.size) Text("Offline: ${shown.size} downloaded", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                if (searching) OutlinedTextField(
+                    filter, { filter = it }, singleLine = true, shape = RoundedCornerShape(50),
+                    placeholder = { Text("Search in $title") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { playFrom(songs, 0, title) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text(" Play") }
-                    FilledTonalButton(onClick = { playFrom(songs.shuffled(), 0, title) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+                    Button(onClick = { playFrom(playable, 0, title) }, enabled = playable.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text(" Play") }
+                    FilledTonalButton(onClick = { playFrom(playable.shuffled(), 0, title) }, enabled = playable.isNotEmpty()) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
                     TextButton(onClick = { addAll = true }, enabled = songs.isNotEmpty()) { Text("Add all to…") }
                 }
             }
         }
-        if (songs.isEmpty()) item { EmptyMessage("Nothing here yet") }
-        itemsIndexed(songs, key = { i, s -> "$i${s.id}" }) { i, s ->
-            SongRow(s, onClick = { playFrom(songs, i, title) }, playing = st.current?.id == s.id, extra = actionsFor(i, s))
+        if (shown.isEmpty()) item { EmptyMessage(if (filter.isNotBlank()) "No matches" else if (songs.isNotEmpty()) "No downloaded songs here" else "Nothing here yet") }
+        itemsIndexed(shown, key = { _, e -> "${e.index}${e.value.id}" }) { pos, e ->
+            // Reordering only makes sense in the playlist's own order.
+            val actions = actionsFor(e.index, e.value).filter { sort == SortBy.DEFAULT && filter.isBlank() || !it.label.startsWith("Move") }
+            SongRow(e.value, onClick = { playFrom(playable, pos, title) }, playing = st.current?.id == e.value.id, extra = actions)
         }
     }
     if (addAll) AddToPlaylistsDialog(songs) { addAll = false }

@@ -7,11 +7,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.vitube.music.MainActivity
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** Keeps music playing in the background, with notification and lock-screen controls. */
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val scope = kotlinx.coroutines.MainScope()
 
     override fun onCreate() {
         super.onCreate()
@@ -21,6 +24,8 @@ class MusicService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaSession.Builder(this, MusicPlayer.sessionPlayer).setSessionActivity(open).build()
+        // After a crossfade the other player carries the music: point the notification / lock screen at it.
+        scope.launch { MusicPlayer.sessionPlayerFlow.collect { p -> if (p != null && session?.player !== p) session?.player = p } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -35,6 +40,7 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         session?.run { release(); session = null }
         super.onDestroy()
     }
