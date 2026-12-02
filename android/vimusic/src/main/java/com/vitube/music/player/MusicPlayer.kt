@@ -73,6 +73,9 @@ object MusicPlayer {
     private lateinit var players: List<ExoPlayer>
     private lateinit var sessionPlayers: List<Player>
     private var active = 0
+    /** The audio session both players share (for the equalizer and the visualizer). */
+    var audioSessionId = 0
+        private set
 
     /** The player that is playing the current song. */
     val exo: ExoPlayer get() = players[active]
@@ -114,6 +117,7 @@ object MusicPlayer {
         if (::players.isInitialized) return
         appContext = context.applicationContext
         val sessionId = appContext.getSystemService(AudioManager::class.java).generateAudioSessionId()
+        audioSessionId = sessionId
         players = List(2) { i ->
             ExoPlayer.Builder(appContext)
                 .setAudioAttributes(audioAttributes, i == 0)

@@ -34,6 +34,17 @@ data class DownloadedSong(val song: Video, val path: String, val size: Long, val
 
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
+/** Design styles: each is a different look for Now Playing, the mini player, colours, fonts and cards. */
+enum class Style(val label: String, val description: String) {
+    CLASSIC("Classic", "Artwork colours, blur and a wavy seek bar"),
+    VINYL("Vinyl", "A spinning record with a tonearm, warm paper tones"),
+    CASSETTE("Cassette", "Turning tape reels, chunky keys, retro mixtapes"),
+    NEON("Neon", "Glowing synthwave lines on deep purple"),
+    PAPER("Paper", "Calm, minimal, magazine-like ink on paper"),
+    GLASS("Glass", "Frosted panels over a moving colour gradient"),
+    VISUALIZER("Visualizer", "Artwork ringed by bars that move with the music"),
+}
+
 @Serializable
 data class MusicData(
     val playlists: List<MusicPlaylist> = emptyList(),
@@ -55,6 +66,10 @@ data class MusicData(
     val lyricsFirst: Boolean = false,
     /** Pure black dark theme (AMOLED). */
     val pureBlack: Boolean = false,
+    /** Design style (Settings → Appearance → Style). */
+    val style: Style = Style.CLASSIC,
+    /** Visualizer reacts to the real audio (needs the microphone permission); otherwise it's simulated. */
+    val realVisualizer: Boolean = false,
     /** Playlists pinned to the top of Library. */
     val pinned: Set<String> = emptySet(),
     /** Plays this month (song id → plays) and which month they belong to ("2026-12"). */
