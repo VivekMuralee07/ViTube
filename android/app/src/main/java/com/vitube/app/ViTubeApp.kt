@@ -1,5 +1,9 @@
 package com.vitube.app
 
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -39,6 +43,18 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         val s = settings.value
         NewPipe.init(NetworkDownloader(http), Localization(s.language, s.region), ContentCountry(s.region))
         PlayerManager.init(this)
+        // Keep the home-screen widget current (it only redraws when what it shows changes).
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        kotlinx.coroutines.MainScope().launch {
+            kotlinx.coroutines.flow.combine(
+                library.state.map { d ->
+                    d.history.take(3).joinToString { h -> h.video.id + ":" + ((d.progress[h.video.id]?.let { p -> p.positionMs * 20 / p.durationMs.coerceAtLeast(1) }) ?: 0) }
+                },
+                com.vitube.app.data.Feed.items.map { it?.take(5)?.joinToString { v -> v.id } },
+            ) { a, b -> a + "|" + b }
+                .distinctUntilChanged().debounce(2000)
+                .collect { HomeWidget.update(this@ViTubeApp) }
+        }
     }
 
     fun applyLocale() {
