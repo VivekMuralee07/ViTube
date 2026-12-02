@@ -14,6 +14,9 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MusicApp : Application(), SingletonImageLoader.Factory {
     lateinit var store: MusicStore
@@ -31,6 +34,11 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         val region = Locale.getDefault().country.ifBlank { "US" }
         NewPipe.init(NetworkDownloader(http), Localization(lang, region), ContentCountry(region))
         MusicPlayer.init(this)
+        // Keep the home-screen widget in step with what is playing.
+        kotlinx.coroutines.MainScope().launch {
+            kotlinx.coroutines.flow.combine(MusicPlayer.state.map { it.current?.id to it.current?.title }.distinctUntilChanged(), MusicPlayer.playing) { a, b -> a to b }
+                .collect { PlayerWidget.update(this@MusicApp) }
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)

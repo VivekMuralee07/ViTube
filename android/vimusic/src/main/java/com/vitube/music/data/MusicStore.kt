@@ -24,6 +24,9 @@ data class MusicPlaylist(
     val name: String,
     val songs: List<Video> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
+    /** Saved from an album page (shown under Library → Albums). */
+    val album: Boolean = false,
+    val artist: String = "",
 )
 
 @Serializable
@@ -50,6 +53,10 @@ data class MusicData(
     val skipSilence: Boolean = false,
     /** Open Now Playing on the lyrics view. */
     val lyricsFirst: Boolean = false,
+    /** Pure black dark theme (AMOLED). */
+    val pureBlack: Boolean = false,
+    /** Playlists pinned to the top of Library. */
+    val pinned: Set<String> = emptySet(),
     /** Plays this month (song id → plays) and which month they belong to ("2026-12"). */
     val monthCounts: Map<String, Int> = emptyMap(),
     val month: String = "",
@@ -158,8 +165,10 @@ class MusicStore(context: Context) {
 
     // ── playlists
     fun playlist(id: String) = data.playlists.firstOrNull { it.id == id }
-    fun createPlaylist(name: String, songs: List<Video> = emptyList()): MusicPlaylist {
-        val p = MusicPlaylist("pl-" + UUID.randomUUID().toString().take(8), name.ifBlank { "My playlist" }, songs.distinctBy { it.id })
+    fun togglePin(id: String) = edit { d -> d.copy(pinned = if (id in d.pinned) d.pinned - id else d.pinned + id) }
+
+    fun createPlaylist(name: String, songs: List<Video> = emptyList(), album: Boolean = false, artist: String = ""): MusicPlaylist {
+        val p = MusicPlaylist("pl-" + UUID.randomUUID().toString().take(8), name.ifBlank { "My playlist" }, songs.distinctBy { it.id }, album = album, artist = artist)
         edit { d -> d.copy(playlists = listOf(p) + d.playlists) }
         return p
     }
