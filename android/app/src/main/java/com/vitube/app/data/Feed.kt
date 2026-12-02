@@ -151,6 +151,64 @@ object Discover {
 }
 
 /**
+ * "Based on what you watched": videos related to your most recent watches, the newest watch
+ * first. Each recent video contributes its top related videos in turn, so the start of the list
+ * follows what you just watched while still mixing in your other recent interests.
+ */
+object WatchedRecs {
+    private val _items = MutableStateFlow<List<Video>>(emptyList())
+    val items: StateFlow<List<Video>> = _items
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading
+    private val related = HashMap<String, List<Video>>()
+    private var key = ""
+    private val lock = Mutex()
+
+    suspend fun load(history: List<Video>, force: Boolean = false) = lock.withLock {
+        val seeds = history.filterNot { it.isShort || it.isLive }.distinctBy { it.id }.take(6)
+        val k = seeds.joinToString { it.id }
+        if (seeds.isEmpty()) { _items.value = emptyList(); key = k; return@withLock }
+        if (!force && k == key && _items.value.isNotEmpty()) return@withLock
+        _loading.value = true
+        try {
+            if (force) seeds.forEach { related.remove(it.id) }
+            val sem = kotlinx.coroutines.sync.Semaphore(4)
+            val lists = kotlinx.coroutines.coroutineScope {
+                seeds.map { seed ->
+                    async {
+                        related[seed.id] ?: sem.withPermit {
+                            runCatching { YouTube.related(YouTube.stream(seed.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList())
+                        }.also { if (it.isNotEmpty()) related[seed.id] = it }
+                    }
+                }.map { it.await() }
+            }
+            val watched = history.map { it.id }.toSet()
+            val cleaned = lists.map { l ->
+                l.filter { !it.isShort && !it.isLive && it.id !in watched && (it.duration == 0L || it.duration > 60) &&
+                    !Regex("""(?i)#shorts?\b""").containsMatchIn(it.title) }
+            }
+            // Round-robin: newest watch first; its top suggestions lead the list.
+            val out = mutableListOf<Video>()
+            var i = 0
+            while (cleaned.any { it.size > i } && out.size < 80) {
+                cleaned.forEach { l -> l.getOrNull(i)?.let { out += it } }
+                i++
+            }
+            val perChannel = mutableMapOf<String, Int>()
+            _items.value = out.distinctBy { it.id }.filter { v ->
+                val c = v.channelId.ifBlank { v.channelName }
+                val n = perChannel.getOrDefault(c, 0)
+                perChannel[c] = n + 1
+                n < 2
+            }
+            key = k
+        } finally {
+            _loading.value = false
+        }
+    }
+}
+
+/**
  * Music recommendations, like YouTube Music's "Quick picks": radio mixes of songs you played
  * recently plus more from your most-played artists. Falls back to mixes of trending songs.
  */
