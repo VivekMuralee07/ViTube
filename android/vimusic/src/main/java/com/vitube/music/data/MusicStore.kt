@@ -44,6 +44,12 @@ data class MusicData(
     val autoUpdate: Boolean = true,
     val skippedUpdate: Int = 0,
     val pauseHistory: Boolean = false,
+    /** How many times each song was played (song id → plays), for "Your top songs". */
+    val playCounts: Map<String, Int> = emptyMap(),
+    /** Skip silent parts at the start / end of songs. */
+    val skipSilence: Boolean = false,
+    /** Open Now Playing on the lyrics view. */
+    val lyricsFirst: Boolean = false,
 )
 
 /** ViMusic's library, stored privately on the phone as a JSON file. */
@@ -77,9 +83,36 @@ class MusicStore(context: Context) {
     }
     fun addHistory(s: Video) {
         if (data.pauseHistory) return
-        edit { d -> d.copy(history = (listOf(s) + d.history.filterNot { it.id == s.id }).take(500)) }
+        edit { d ->
+            d.copy(
+                history = (listOf(s) + d.history.filterNot { it.id == s.id }).take(500),
+                playCounts = (d.playCounts + (s.id to (d.playCounts[s.id] ?: 0) + 1)).let { m -> if (m.size > 2000) m.entries.sortedByDescending { it.value }.take(1500).associate { it.toPair() } else m },
+            )
+        }
     }
-    fun clearHistory() = edit { it.copy(history = emptyList()) }
+    fun clearHistory() = edit { it.copy(history = emptyList(), playCounts = emptyMap()) }
+
+    /** Most played songs (that are still in the history), most played first. */
+    fun topSongs(d: MusicData = data, limit: Int = 30): List<Video> =
+        d.history.filter { (d.playCounts[it.id] ?: 0) >= 2 }.sortedByDescending { d.playCounts[it.id] ?: 0 }.take(limit)
+
+    // ── backup
+    fun exportJson(): String = json.encodeToString(MusicData.serializer(), data.copy(downloads = emptyList()))
+
+    /** Merges a backup into the library: playlists, likes, history and searches are added, settings are kept. */
+    fun importJson(text: String): Int {
+        val b = json.decodeFromString(MusicData.serializer(), text)
+        edit { d ->
+            d.copy(
+                playlists = d.playlists + b.playlists.filter { p -> d.playlists.none { it.id == p.id } },
+                liked = (d.liked + b.liked).distinctBy { it.id },
+                history = (d.history + b.history).distinctBy { it.id }.take(500),
+                searches = (d.searches + b.searches).distinct().take(30),
+                playCounts = (b.playCounts.keys + d.playCounts.keys).associateWith { (d.playCounts[it] ?: 0) + (b.playCounts[it] ?: 0) },
+            )
+        }
+        return b.playlists.size
+    }
     fun addSearch(q: String) = edit { d -> d.copy(searches = (listOf(q) + d.searches.filterNot { it.equals(q, true) }).take(30)) }
     fun removeSearch(q: String) = edit { d -> d.copy(searches = d.searches - q) }
 

@@ -276,17 +276,42 @@ object MusicPlayer {
                     _state.update { st -> st.copy(queue = st.queue.map { if (it.id == song.id && (it.title.isBlank() || it.duration == 0L || it.channelName.isBlank())) full.copy(thumbnail = it.thumbnail ?: full.thumbnail) else it }) }
                     withContext(Dispatchers.Default) { audioSource(info, item) } ?: error("No audio stream found")
                 }
+                exo.skipSilenceEnabled = app.store.data.skipSilence
                 exo.setMediaSource(source, startMs)
                 exo.prepare()
                 exo.play()
                 app.store.addHistory(_state.value.queue.getOrNull(index) ?: song)
                 _state.update { it.copy(loading = false, offline = offline != null) }
+                prefetch(song)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = e.message ?: "Couldn't play this song") }
             }
         }
+    }
+
+    /** Warm up the next song's stream details and this song's lyrics so they appear without waiting. */
+    private fun prefetch(current: Video) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { com.vitube.music.data.Lyrics.get(_state.value.queue.firstOrNull { it.id == current.id } ?: current) }
+            val s = _state.value
+            val next = s.queue.getOrNull(s.index + 1) ?: return@launch
+            if (app.store.download(next.id) == null) runCatching { YouTube.stream(next.id) }
+        }
+    }
+
+    fun setSkipSilence(on: Boolean) {
+        app.store.edit { it.copy(skipSilence = on) }
+        exo.skipSilenceEnabled = on
+    }
+
+    /** Saves the current queue as a new playlist. */
+    fun saveQueueAsPlaylist(name: String) {
+        val q = _state.value.queue
+        if (q.isEmpty()) return
+        app.store.createPlaylist(name, q)
+        _messages.tryEmit("Saved ${q.size} songs to “$name”")
     }
 
     private fun audioSource(info: org.schabi.newpipe.extractor.stream.StreamInfo, item: MediaItem.Builder): MediaSource? {

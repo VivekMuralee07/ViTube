@@ -21,6 +21,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.automirrored.filled.Notes
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -125,6 +130,7 @@ fun NowPlaying(onClose: () -> Unit) {
     var speedMenu by remember { mutableStateOf(false) }
     var sleepMenu by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    var showLyrics by remember { mutableStateOf(data.lyricsFirst) }
     BackHandler(onBack = onClose)
 
     val song = st.current
@@ -167,13 +173,20 @@ fun NowPlaying(onClose: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.weight(0.6f))
-            // artwork
-            Box(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                if (song != null) Artwork(song, Modifier.fillMaxSize(), corner = 20.dp, hq = true)
-                if (st.loading || p.buffering) CircularProgressIndicator(color = Color.White)
+            if (showLyrics && song != null) {
+                LyricsView(song, p.position, Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp))
+            } else {
+                Spacer(Modifier.weight(0.6f))
+                // artwork (tap for lyrics)
+                Box(
+                    Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)).clickable(enabled = song != null) { showLyrics = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (song != null) Artwork(song, Modifier.fillMaxSize(), corner = 20.dp, hq = true)
+                    if (st.loading || p.buffering) CircularProgressIndicator(color = Color.White)
+                }
+                Spacer(Modifier.weight(0.5f))
             }
-            Spacer(Modifier.weight(0.5f))
 
             // title / artist / actions
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -236,10 +249,16 @@ fun NowPlaying(onClose: () -> Unit) {
                     )
                 }
             }
-            Spacer(Modifier.weight(0.4f))
-            TextButton(onClick = { queueOpen = true }, modifier = Modifier.padding(bottom = 8.dp)) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, null)
-                Text("  Up next · ${(st.queue.size - st.index - 1).coerceAtLeast(0)} songs")
+            Spacer(Modifier.weight(if (showLyrics) 0.05f else 0.4f))
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { showLyrics = !showLyrics }, enabled = song != null) {
+                    Icon(Icons.AutoMirrored.Filled.Notes, null)
+                    Text(if (showLyrics) "  Artwork" else "  Lyrics")
+                }
+                TextButton(onClick = { queueOpen = true }) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, null)
+                    Text("  Up next · ${(st.queue.size - st.index - 1).coerceAtLeast(0)}")
+                }
             }
         }
     }
@@ -252,11 +271,18 @@ fun NowPlaying(onClose: () -> Unit) {
 private fun QueueSheet() {
     val st by MusicPlayer.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState(initialFirstVisibleItemIndex = st.index.coerceAtLeast(0))
+    var saving by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().height(560.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            Text("${st.queue.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text("Queue", style = MaterialTheme.typography.titleLarge)
+                Text("${st.queue.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { saving = true }, enabled = st.queue.isNotEmpty()) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null); Text(" Save as playlist")
+            }
         }
+        if (saving) NameDialog("Save queue as playlist", st.queueTitle, "Save", { saving = false }) { MusicPlayer.saveQueueAsPlaylist(it) }
         HorizontalDivider(Modifier.padding(top = 8.dp))
         LazyColumn(state = list) {
             itemsIndexed(st.queue, key = { i, s -> "$i${s.id}" }) { i, s ->
@@ -279,12 +305,26 @@ fun MiniPlayer(onOpen: () -> Unit) {
     val st by MusicPlayer.state.collectAsStateWithLifecycle()
     val song = st.current ?: return
     val p = rememberProgress()
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onOpen)) {
+    var drag by remember { mutableFloatStateOf(0f) }
+    Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onOpen)
+            .pointerInput(Unit) {
+                // Swipe left for the next song, right for the previous one.
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        if (drag < -120f) MusicPlayer.next() else if (drag > 120f) MusicPlayer.previous()
+                        drag = 0f
+                    },
+                    onDragCancel = { drag = 0f },
+                ) { _, amount -> drag += amount }
+            },
+    ) {
         Box(Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.fillMaxWidth(if (p.duration > 0) (p.position.toFloat() / p.duration).coerceIn(0f, 1f) else 0f).height(2.dp).background(MaterialTheme.colorScheme.primary))
         }
         Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Artwork(song, Modifier.size(46.dp), corner = 6.dp)
+            Artwork(song, Modifier.size(46.dp).graphicsLayer { translationX = drag / 3 }, corner = 6.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(song.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(Music.artist(song), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
