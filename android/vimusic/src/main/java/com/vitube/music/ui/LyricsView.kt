@@ -89,11 +89,14 @@ private fun SyncedLyrics(l: SongLyrics, position: Long, big: Boolean) {
             // The line being sung is bigger and glows; sung lines fade.
             val scale by androidx.compose.animation.core.animateFloatAsState(if (active && big) 1.08f else 1f, label = "line")
             val base = if (big) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall
+            // Neon style: karaoke highlight in glowing cyan.
+            val neon = LocalStyle.current == com.vitube.music.data.Style.NEON
+            val glow = if (neon) Color(0xFF00F0FF) else Color.White
             Text(
                 line.text.ifBlank { "♪" },
-                style = if (active && big) base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.White.copy(alpha = 0.6f), blurRadius = 24f)) else base,
+                style = if (active && (big || neon)) base.copy(shadow = androidx.compose.ui.graphics.Shadow(glow.copy(alpha = if (neon) 0.9f else 0.6f), blurRadius = if (neon) 30f else 24f)) else base,
                 fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = if (i < current) 0.35f else 0.5f),
+                color = if (active && neon) Color(0xFF00F0FF) else if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = if (i < current) 0.35f else 0.5f),
                 modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
                     .clickable { MusicPlayer.seekTo(line.timeMs) }.padding(vertical = 2.dp),
             )

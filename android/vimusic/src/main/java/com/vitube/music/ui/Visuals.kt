@@ -176,7 +176,7 @@ fun ArtworkWithBars(song: Video, playing: Boolean, modifier: Modifier, corner: D
 @Composable
 fun Collage(songs: List<Video>, modifier: Modifier, corner: Dp = 10.dp) {
     val distinct = songs.distinctBy { it.id }
-    Box(modifier.clip(RoundedCornerShape(corner)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(corner * cornerFactor(LocalStyle.current))).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
         when {
             distinct.isEmpty() -> Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(36.dp), tint = Color.White)
             distinct.size < 4 -> Artwork(distinct.first(), Modifier.fillMaxSize(), corner = 0.dp)

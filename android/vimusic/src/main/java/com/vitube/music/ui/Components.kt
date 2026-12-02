@@ -88,7 +88,10 @@ fun Artwork(song: Video, modifier: Modifier = Modifier, corner: Dp = 8.dp, hq: B
         }.distinct()
     }
     var i by remember(urls) { mutableIntStateOf(0) }
-    Box(modifier.clip(RoundedCornerShape(corner)).background(Brush.linearGradient(Brand))) {
+    // Round artwork (artist circles) stays round; other corners follow the style.
+    val style = LocalStyle.current
+    val c = if (corner >= 40.dp) corner else corner * cornerFactor(style)
+    Box(modifier.clip(RoundedCornerShape(c)).background(Brush.linearGradient(Brand))) {
         AsyncImage(
             model = urls[i.coerceAtMost(urls.lastIndex)], contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(), onError = { if (i < urls.lastIndex) i++ },

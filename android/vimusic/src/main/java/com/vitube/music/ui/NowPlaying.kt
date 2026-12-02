@@ -90,6 +90,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.vitube.music.data.Style
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -164,6 +169,19 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
     val p = rememberProgress()
     val song = st.current
     val art by rememberArtColor(song)
+    // Design style: each one has its own background, artwork stage, seek bar and colours.
+    val style = LocalStyle.current
+    val paperLight = style == com.vitube.music.data.Style.PAPER && MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val fg = if (paperLight) Color(0xFF111111) else Color.White
+    val accent = when (style) {
+        com.vitube.music.data.Style.NEON -> Color(0xFFFF2E97)
+        com.vitube.music.data.Style.VINYL -> Color(0xFFE3975F)
+        com.vitube.music.data.Style.CASSETTE -> Color(0xFFF28A3C)
+        com.vitube.music.data.Style.PAPER -> fg
+        else -> lerp(art, Color.White, 0.35f)
+    }
+    val levels = if (style == com.vitube.music.data.Style.VISUALIZER || style == com.vitube.music.data.Style.CASSETTE) rememberLevels(p.playing && !p.buffering, data.realVisualizer) else null
+    var fullViz by remember { mutableStateOf(false) }
     var panel by remember { mutableIntStateOf(if (data.lyricsFirst) 1 else -1) } // -1 closed, 0 up next, 1 lyrics, 2 related
     var addTo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -195,22 +213,19 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
                 }
             },
     ) {
-        // Background: blurred artwork washed in its own colour.
-        if (song != null && Build.VERSION.SDK_INT >= 31) {
-            Artwork(song, Modifier.fillMaxSize().blur(80.dp).graphicsLayer { alpha = 0.55f }, corner = 0.dp)
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(art.deep(0.15f).copy(alpha = 0.85f), art.deep(0.55f).copy(alpha = 0.9f), Color.Black.copy(alpha = 0.95f)))))
+        // Background in the chosen style (blurred artwork, vinyl grain, neon grid, glass…).
+        StyleBackground(style, song, art, levels)
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             // top bar
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Close", Modifier.size(32.dp), tint = Color.White) }
+                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Close", Modifier.size(32.dp), tint = fg) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("PLAYING FROM", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
-                    Text(st.queueTitle.ifBlank { "Your queue" }, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("PLAYING FROM", style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f))
+                    Text(st.queueTitle.ifBlank { "Your queue" }, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = Color.White) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = fg) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (song != null) {
                             DropdownMenuItem(text = { Text("Start radio") }, leadingIcon = { Icon(Icons.Default.Radio, null) }, onClick = { menu = false; MusicPlayer.startRadio(song) })
@@ -222,6 +237,8 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
                         DropdownMenuItem(text = { Text("Speed") }, leadingIcon = { Icon(Icons.Default.Speed, null) }, onClick = { menu = false; speedMenu = true })
                         DropdownMenuItem(text = { Text(sleep?.let { "Sleep timer: $it" } ?: "Sleep timer") }, leadingIcon = { Icon(Icons.Default.Bedtime, null) }, onClick = { menu = false; sleepMenu = true })
                         DropdownMenuItem(text = { Text("Equalizer & sound") }, leadingIcon = { Icon(Icons.Default.Equalizer, null) }, onClick = { menu = false; UiEvents.route("equalizer") })
+                        if (style == com.vitube.music.data.Style.VISUALIZER) DropdownMenuItem(text = { Text("Full-screen visualizer") }, leadingIcon = { Icon(Icons.Default.GraphicEq, null) }, onClick = { menu = false; fullViz = true })
+                        DropdownMenuItem(text = { Text("Change style") }, leadingIcon = { Icon(Icons.Default.Palette, null) }, onClick = { menu = false; UiEvents.route("settings") })
                     }
                     SpeedMenu(speedMenu) { speedMenu = false }
                     SleepMenu(sleepMenu, sleep) { sleepMenu = false }
@@ -234,7 +251,8 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
                 Modifier.widthIn(max = 440.dp).fillMaxWidth().aspectRatio(1f)
                     .graphicsLayer {
                         translationX = swipeX.value
-                        rotationZ = swipeX.value / 60f
+                        // Glass tilts in 3D as you swipe; the others lean.
+                        if (style == com.vitube.music.data.Style.GLASS) { rotationY = swipeX.value / 18f; cameraDistance = 14f * density.density } else { rotationZ = swipeX.value / 60f }
                         alpha = 1f - (abs(swipeX.value) / 1400f).coerceIn(0f, 0.6f)
                     }
                     .pointerInput(st.index) {
@@ -255,67 +273,78 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
                     .clickable(enabled = song != null) { panel = 1 },
                 contentAlignment = Alignment.Center,
             ) {
-                if (song != null) Artwork(song, artModifier.fillMaxSize(), corner = 24.dp, hq = true)
-                if (st.loading || p.buffering) CircularProgressIndicator(color = Color.White)
+                if (song != null) StyleStage(style, song, artModifier, p.playing && !p.buffering, p.position, p.duration, levels, art) { MusicPlayer.seekTo(it) }
+                if (st.loading || p.buffering) CircularProgressIndicator(color = fg)
             }
             Spacer(Modifier.weight(0.4f))
 
+            // Glass: the controls sit on a frosted panel.
+            Column(
+                if (style == com.vitube.music.data.Style.GLASS) Modifier.clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 10.dp) else Modifier,
+            ) {
             // title / artist / actions
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        song?.title?.ifBlank { "Loading…" } ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, color = Color.White,
+                        song?.title?.ifBlank { "Loading…" } ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, color = fg,
                         maxLines = 1, modifier = Modifier.basicMarquee(),
                     )
                     Text(
-                        song?.let { Music.artist(it) }.orEmpty(), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        song?.let { Music.artist(it) }.orEmpty(), style = MaterialTheme.typography.titleMedium, color = fg.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(enabled = song != null) { song?.let { UiEvents.openArtist(Music.artist(it)) } },
                     )
                 }
                 if (song != null) {
                     val liked = data.liked.any { it.id == song.id }
-                    BounceIconButton(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", tint = if (liked) Color(0xFFFF5C8A) else Color.White) {
+                    BounceIconButton(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", tint = if (liked) Color(0xFFFF5C8A) else fg) {
                         UiEvents.message(if (MusicApp.instance.store.toggleLike(song)) "Added to Liked songs" else "Removed from Liked songs")
                     }
-                    BounceIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist", tint = Color.White) { addTo = true }
+                    BounceIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist", tint = fg) { addTo = true }
                     val downloaded = data.downloads.any { it.song.id == song.id }
                     val progress = dl[song.id]
                     when {
-                        progress != null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White) }
-                        downloaded -> BounceIconButton(Icons.Default.CheckCircle, "Downloaded", tint = Color.White) { UiEvents.message("Downloaded · plays offline") }
-                        else -> BounceIconButton(Icons.Default.Download, "Download", tint = Color.White) { AudioDownloads.start(context, song); UiEvents.message("Downloading…") }
+                        progress != null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = fg) }
+                        downloaded -> BounceIconButton(Icons.Default.CheckCircle, "Downloaded", tint = fg) { UiEvents.message("Downloaded · plays offline") }
+                        else -> BounceIconButton(Icons.Default.Download, "Download", tint = fg) { AudioDownloads.start(context, song); UiEvents.message("Downloading…") }
                     }
                 }
             }
             st.error?.let { Text(it, color = Color(0xFFFFB4B4), style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) }
 
             // wavy seek bar
-            WavySeekBar(p.position, p.duration, p.playing && !p.buffering, Color.White, Modifier.fillMaxWidth().padding(top = 14.dp)) { MusicPlayer.seekTo(it) }
+            StyledSeekBar(style, p.position, p.duration, p.playing && !p.buffering, fg, accent, Modifier.fillMaxWidth().padding(top = 14.dp)) { MusicPlayer.seekTo(it) }
             Row(Modifier.fillMaxWidth()) {
-                Text(Fmt.duration(p.position / 1000).ifBlank { "0:00" }, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f))
+                Text(Fmt.duration(p.position / 1000).ifBlank { "0:00" }, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.75f))
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (remaining && p.duration > 0) "−" + Fmt.duration((p.duration - p.position).coerceAtLeast(0) / 1000).ifBlank { "0:00" } else Fmt.duration(p.duration / 1000).ifBlank { "0:00" },
-                    style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.75f),
                     modifier = Modifier.clickable { remaining = !remaining },
                 )
             }
 
-            // transport controls
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { MusicPlayer.toggleShuffle() }) {
-                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (st.shuffle) art.copy(alpha = 1f).let { lerp(it, Color.White, 0.35f) } else Color.White.copy(alpha = 0.6f))
+            // transport controls (Cassette: chunky deck keys)
+            if (style == com.vitube.music.data.Style.CASSETTE) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { MusicPlayer.toggleShuffle() }) { Icon(Icons.Default.Shuffle, "Shuffle", tint = if (st.shuffle) accent else fg.copy(alpha = 0.6f)) }
+                CassetteKeys(p.playing, Modifier.weight(1f))
+                IconButton(onClick = { MusicPlayer.cycleRepeat() }) {
+                    Icon(if (st.repeat == Repeat.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, "Repeat", tint = if (st.repeat != Repeat.OFF) accent else fg.copy(alpha = 0.6f))
                 }
-                IconButton(onClick = { MusicPlayer.previous() }) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp), tint = Color.White) }
-                IconButton(onClick = { MusicPlayer.seekBy(-10_000) }) { Icon(Icons.Default.Replay10, "Back 10 seconds", Modifier.size(28.dp), tint = Color.White) }
+            } else Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { MusicPlayer.toggleShuffle() }) {
+                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (st.shuffle) art.copy(alpha = 1f).let { lerp(it, fg, 0.35f) } else fg.copy(alpha = 0.6f))
+                }
+                IconButton(onClick = { MusicPlayer.previous() }) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp), tint = fg) }
+                IconButton(onClick = { MusicPlayer.seekBy(-10_000) }) { Icon(Icons.Default.Replay10, "Back 10 seconds", Modifier.size(28.dp), tint = fg) }
                 Box {
                     // Tap: play / pause. Long-press: speed and sleep timer shortcuts.
                     Box(
-                        Modifier.size(74.dp).clip(CircleShape).background(Color.White)
+                        Modifier.size(74.dp).clip(CircleShape).background(fg)
                             .combinedClickable(onClick = { MusicPlayer.togglePlay() }, onLongClick = { playMenu = true }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", Modifier.size(42.dp), tint = art.deep(0.35f))
+                        Icon(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", Modifier.size(42.dp), tint = if (paperLight) Color.White else if (style == com.vitube.music.data.Style.NEON) Color(0xFF0D0221) else art.deep(0.35f))
                     }
                     DropdownMenu(expanded = playMenu, onDismissRequest = { playMenu = false }) {
                         Text("Speed", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -330,24 +359,27 @@ fun NowPlaying(onClose: () -> Unit, artModifier: Modifier = Modifier) {
                         }
                     }
                 }
-                IconButton(onClick = { MusicPlayer.seekBy(10_000) }) { Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(28.dp), tint = Color.White) }
-                IconButton(onClick = { MusicPlayer.next() }) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(36.dp), tint = Color.White) }
+                IconButton(onClick = { MusicPlayer.seekBy(10_000) }) { Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(28.dp), tint = fg) }
+                IconButton(onClick = { MusicPlayer.next() }) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(36.dp), tint = fg) }
                 IconButton(onClick = { MusicPlayer.cycleRepeat() }) {
                     Icon(
                         if (st.repeat == Repeat.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, "Repeat",
-                        tint = if (st.repeat != Repeat.OFF) lerp(art, Color.White, 0.35f) else Color.White.copy(alpha = 0.6f),
+                        tint = if (st.repeat != Repeat.OFF) lerp(art, fg, 0.35f) else fg.copy(alpha = 0.6f),
                     )
                 }
             }
-            if (sleep != null) Text("Sleep timer · $sleep", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+            }
+            if (sleep != null) Text("Sleep timer · $sleep", style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f))
             Spacer(Modifier.weight(0.3f))
             // Up next · Lyrics · Related
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 listOf("Up next", "Lyrics", "Related").forEachIndexed { i, label ->
-                    TextButton(onClick = { panel = i }, enabled = song != null) { Text(label.uppercase(), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = { panel = i }, enabled = song != null) { Text(label.uppercase(), color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
                 }
             }
         }
+
+        if (fullViz && song != null) FullVisualizer(song, art, levels ?: FloatArray(BANDS)) { fullViz = false }
 
         // the tab panel slides up over the player
         AnimatedVisibility(panel >= 0 && song != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
@@ -521,10 +553,31 @@ fun MiniPlayer(onOpen: () -> Unit, modifier: Modifier = Modifier, artModifier: M
     val art by rememberArtColor(song)
     var drag by remember { mutableFloatStateOf(0f) }
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val style = LocalStyle.current
+    val shape = RoundedCornerShape(if (style == Style.PAPER) 4.dp else if (style == Style.CASSETTE) 6.dp else 18.dp)
+    val bg = when (style) {
+        Style.PAPER -> MaterialTheme.colorScheme.surface
+        Style.NEON -> Color(0xFF1C0840)
+        Style.GLASS -> lerp(surface, art, 0.25f).copy(alpha = 0.82f)
+        else -> lerp(surface, art, 0.35f)
+    }
+    val edge = when (style) {
+        Style.PAPER -> Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape)
+        Style.NEON -> Modifier.border(1.5.dp, Color(0xFFFF2E97), shape)
+        Style.GLASS -> Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+        else -> Modifier
+    }
+    // Vinyl: the thumbnail is a little record that spins while playing.
+    var spin by remember { mutableFloatStateOf(0f) }
+    if (style == Style.VINYL) LaunchedEffect(p.playing) {
+        if (!p.playing) return@LaunchedEffect
+        var last = 0L
+        while (true) androidx.compose.runtime.withFrameNanos { t -> if (last != 0L) spin = (spin + (t - last) / 1e9f * 198f) % 360f; last = t }
+    }
     Surface(
-        shape = RoundedCornerShape(18.dp), shadowElevation = 6.dp,
-        color = lerp(surface, art, 0.35f),
-        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
+        shape = shape, shadowElevation = if (style == Style.PAPER) 0.dp else 6.dp,
+        color = bg,
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().then(edge)
             .clickable(onClick = onOpen)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -539,8 +592,12 @@ fun MiniPlayer(onOpen: () -> Unit, modifier: Modifier = Modifier, artModifier: M
     ) {
         Column {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(46.dp).graphicsLayer { translationX = drag / 3 }) {
-                    Artwork(song, artModifier.fillMaxSize(), corner = 10.dp)
+                Box(Modifier.size(46.dp).graphicsLayer { translationX = drag / 3; if (style == Style.VINYL) rotationZ = spin }) {
+                    if (style == Style.VINYL) {
+                        Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFF0E0E0E)), contentAlignment = Alignment.Center) {
+                            Artwork(song, artModifier.fillMaxSize(0.5f), corner = 100.dp)
+                        }
+                    } else Artwork(song, artModifier.fillMaxSize(), corner = 10.dp)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(song.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.basicMarquee())

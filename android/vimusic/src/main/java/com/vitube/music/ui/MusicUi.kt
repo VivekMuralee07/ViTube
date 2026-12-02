@@ -98,7 +98,7 @@ private val TABS = listOf(
 @Composable
 fun MusicUi() {
     val data by MusicApp.instance.store.state.collectAsStateWithLifecycle()
-    MusicTheme(data.theme, data.pureBlack) {
+    MusicTheme(data.theme, data.pureBlack, data.style) {
         val nav = rememberNavController()
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()

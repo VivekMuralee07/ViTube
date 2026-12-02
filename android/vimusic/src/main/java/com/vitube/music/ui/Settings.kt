@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +110,44 @@ fun SettingsScreen(nav: (String) -> Unit, back: () -> Unit) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { ScreenTop("Settings", back) }
+        item {
+            Group("Style") {
+                Text(
+                    "A different look for Now Playing, the mini player, colours, fonts and cards. Your library isn't affected.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
+                LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(com.vitube.music.data.Style.entries.size) { i ->
+                        val st = com.vitube.music.data.Style.entries[i]
+                        val sel = data.style == st
+                        Column(Modifier.width(120.dp).clip(RoundedCornerShape(16.dp)).clickable { store.edit { it.copy(style = st) }; UiEvents.message("Style: ${st.label}") }) {
+                            Box(
+                                Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp))
+                                    .then(if (sel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)) else Modifier),
+                            ) { StylePreview(st, Modifier.fillMaxSize()) }
+                            Text(st.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+                            Text(st.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, modifier = Modifier.padding(start = 4.dp))
+                        }
+                    }
+                }
+                if (data.style == com.vitube.music.data.Style.VISUALIZER || data.style == com.vitube.music.data.Style.CASSETTE) {
+                    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                        if (granted) store.edit { it.copy(realVisualizer = true) } else UiEvents.message("Without the permission the visualizer stays simulated")
+                    }
+                    Item(
+                        "Follow the real audio",
+                        "Bars and meters react to the music itself. Android asks for the microphone permission to read the sound; nothing is recorded or sent anywhere. Off: a simulated animation.",
+                        trailing = {
+                            Switch(data.realVisualizer, { on ->
+                                if (!on) store.edit { it.copy(realVisualizer = false) }
+                                else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) store.edit { it.copy(realVisualizer = true) }
+                                else mic.launch(android.Manifest.permission.RECORD_AUDIO)
+                            })
+                        },
+                    )
+                }
+            }
+        }
         item {
             Group("Appearance") {
                 Column(Modifier.padding(16.dp)) {

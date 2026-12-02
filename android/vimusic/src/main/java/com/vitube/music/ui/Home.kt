@@ -251,8 +251,27 @@ private fun WideCard(song: Video, rank: Int, onClick: () -> Unit) {
 /** Playlist tile with a 2×2 collage cover. */
 @Composable
 fun PlaylistTile(name: String, subtitle: String, songs: List<Video>, onClick: () -> Unit) {
+    val style = LocalStyle.current
     Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
-        Collage(songs, Modifier.fillMaxWidth().aspectRatio(1f), corner = 18.dp)
+        when (style) {
+            // Vinyl: the record peeks out of its sleeve.
+            com.vitube.music.data.Style.VINYL -> Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                Box(Modifier.align(Alignment.CenterEnd).fillMaxSize(0.86f).clip(CircleShape).background(Color(0xFF0E0E0E)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize(0.36f).clip(CircleShape).background(Brush.linearGradient(Brand)))
+                }
+                Collage(songs, Modifier.fillMaxWidth(0.82f).aspectRatio(1f).align(Alignment.CenterStart), corner = 6.dp)
+            }
+            // Cassette: a handwritten mixtape label across the cover.
+            com.vitube.music.data.Style.CASSETTE -> Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                Collage(songs, Modifier.fillMaxSize(), corner = 18.dp)
+                Text(
+                    name, fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive, fontSize = androidx.compose.ui.unit.TextUnit(18f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    color = Color(0xFF2B1A0E), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp).background(Color(0xFFF3E7CF)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            else -> Collage(songs, Modifier.fillMaxWidth().aspectRatio(1f), corner = 18.dp)
+        }
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
