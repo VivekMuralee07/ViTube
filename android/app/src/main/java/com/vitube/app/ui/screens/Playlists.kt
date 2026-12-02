@@ -158,6 +158,7 @@ fun PlaylistScreen(id: String) {
 fun LocalPlaylistScreen(id: String) {
     val nav = LocalNav.current
     val snackbar = LocalSnackbar.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val lib by app.library.state.collectAsStateWithLifecycle()
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -185,7 +186,8 @@ fun LocalPlaylistScreen(id: String) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             PlaylistHeader(title, "Private · ${videos.size} ${if (local?.music == true) "songs · music playlist" else "videos"} · stored on this device", videos.firstOrNull()?.thumb, local?.description.orEmpty(), true) {
-                PlayButtons(videos, title, audioOnly = local?.music == true)
+                PlayButtons(videos, title)
+                if (local?.music == true) androidx.compose.material3.TextButton(onClick = { com.vitube.app.ui.ViMusic.play(context, videos, 0, title) }, enabled = videos.isNotEmpty()) { Text("Play in ViMusic") }
                 if (local != null) {
                     IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
                     IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
@@ -206,7 +208,7 @@ fun LocalPlaylistScreen(id: String) {
                 if (local != null && i > 0) add(MenuAction("Move up", Icons.Default.ArrowUpward) { app.library.moveInPlaylist(id, i, i - 1) })
                 if (local != null && i < videos.size - 1) add(MenuAction("Move down", Icons.Default.ArrowDownward) { app.library.moveInPlaylist(id, i, i + 1) })
             }
-            VideoRow(v, extraMenu = actions) { PlayerManager.playQueue(videos, i, title, audioOnly = local?.music == true); nav.watch() }
+            VideoRow(v, extraMenu = actions) { PlayerManager.playQueue(videos, i, title); nav.watch() }
         }
     }
     if (renaming && local != null) {

@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <queries>
+        <package android:name="com.vitube.music" />
+    </queries>
+
     <application
         android:name=".ViTubeApp"
         android:allowBackup="true"

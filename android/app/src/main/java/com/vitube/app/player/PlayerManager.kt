@@ -228,6 +228,8 @@ object PlayerManager {
         asShort: Boolean = false,
         audioOnly: Boolean = false,
     ) {
+        // ViTube always plays video now; audio-only listening lives in the ViMusic app.
+        @Suppress("NAME_SHADOWING") val audioOnly = false
         val cur = _now.value
         if (cur?.video?.id == video.id && cur.error == null && cur.audioOnly == audioOnly) {
             startMs?.let { player.seekTo(it) }
@@ -280,7 +282,7 @@ object PlayerManager {
         scope.launch {
             val list = runCatching { YouTube.radio(seed.id) }.getOrDefault(emptyList())
             val queue = (listOf(seed) + list.filterNot { it.id == seed.id }).distinctBy { it.id }
-            play(seed, queue, "Radio · ${seed.title}", audioOnly = true)
+            play(seed, queue, "Radio · ${seed.title}")
         }
     }
 

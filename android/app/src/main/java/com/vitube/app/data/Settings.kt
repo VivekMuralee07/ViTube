@@ -27,7 +27,6 @@ enum class Accent(val label: String, val argb: Long) {
     AMBER("Amber", 0xFFF59E0B), PINK("Pink", 0xFFEC4899), TEAL("Teal", 0xFF14B8A6),
 }
 
-enum class Codec(val label: String) { AUTO("Auto"), H264("H.264 (best compatibility)"), VP9("VP9"), AV1("AV1") }
 
 /** SponsorBlock categories and their default action. */
 val SB_CATEGORIES = linkedMapOf(

@@ -65,6 +65,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(libs.newpipe.extractor)
 
     implementation(platform(libs.compose.bom))

@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
@@ -50,12 +49,6 @@ data class ProfileState(
     val hiddenVideos: List<String> = emptyList(),
 )
 
-val json = Json {
-    ignoreUnknownKeys = true
-    encodeDefaults = true
-    explicitNulls = false
-    isLenient = true
-}
 
 /**
  * The user's private library (subscriptions, history, playlists...). Stored as a JSON
