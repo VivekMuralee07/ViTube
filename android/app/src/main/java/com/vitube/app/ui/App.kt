@@ -223,7 +223,12 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("music") { com.vitube.app.ui.screens.MusicScreen() }
                 composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
                 composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
-                composable("watch") { WatchScreen() }
+                // Opening a video: the player grows in; leaving it shrinks away.
+                composable(
+                    "watch",
+                    enterTransition = { androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(280), initialScale = 0.86f) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) },
+                    exitTransition = { androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(220), targetScale = 0.9f) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) },
+                ) { WatchScreen() }
                 composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }
                 composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) }
                 composable("local/{id}") { LocalPlaylistScreen(it.arguments?.getString("id").orEmpty()) }

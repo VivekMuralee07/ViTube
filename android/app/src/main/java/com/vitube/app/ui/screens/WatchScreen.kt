@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -93,6 +94,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.ui.graphics.Brush
+import com.vitube.app.ui.components.rememberThumbColor
+import com.vitube.app.ui.components.PillButton
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -147,6 +153,7 @@ private val app get() = ViTubeApp.instance
 @Composable
 fun WatchScreen() {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
+    val nav = LocalNav.current
     val pip = LocalPip.current
     val context = LocalContext.current
     val activity = context as? MainActivity
@@ -170,8 +177,13 @@ fun WatchScreen() {
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.background(Color.Black).statusBarsPadding()) {
-            PlayerSurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, isFullscreen = false, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
+            PlayerSurface(
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, isFullscreen = false,
+                onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true }, onMinimize = { nav.back() },
+            )
         }
+        // Thin bar while the video is loading.
+        if (now?.let { it.loading || it.retrying } == true) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         val cur = now
         when {
             cur == null -> EmptyState(Icons.Outlined.VideocamOff, "Nothing playing", "Pick a video to start watching.")
@@ -183,7 +195,7 @@ fun WatchScreen() {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscreen: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit) {
+private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscreen: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit, onMinimize: () -> Unit = {}) {
     var controlsVisible by remember { mutableStateOf(true) }
     val locked = remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
@@ -316,6 +328,7 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                                     isFullscreen && vertical && downX < width * 0.4f -> 2.also { startLevel = currentBrightness() }
                                     isFullscreen && vertical && downX > width * 0.6f -> 3.also { startLevel = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() }
                                     vertical && ((isFullscreen && dy > 0) || (!isFullscreen && dy < 0)) -> 4
+                                    vertical && !isFullscreen && dy > 0 -> 5
                                     else -> 0
                                 }
                                 if (drag != 0) {
@@ -338,8 +351,19 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscree
                                     hint = "🔊  ${v * 100 / max.coerceAtLeast(1)}%"
                                 }
                                 4 -> hint = if (isFullscreen) "Release to exit full screen" else "Release for full screen"
+                                5 -> {
+                                    // Follow the finger down a little, then shrink into the floating player.
+                                    translationY = (ev.y - downY).coerceAtLeast(0f) / 2
+                                    alpha = 1f - ((ev.y - downY) / (height * 3f)).coerceIn(0f, 0.4f)
+                                    hint = "Release to minimise"
+                                }
                             }
                             lastX = ev.x; lastY = ev.y
+                        }
+                        if (drag == 5 && (ev.actionMasked == android.view.MotionEvent.ACTION_UP || ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL)) {
+                            val dy = ev.y - downY
+                            translationY = 0f; alpha = 1f; hint = null
+                            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP && dy > height * 0.2f) onMinimize()
                         }
                         if (drag == 4 && ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
                             val dy = ev.y - downY
@@ -534,16 +558,27 @@ private fun WatchDetails(onQuality: () -> Unit) {
     LaunchedEffect(v.id, settings.dislikes) { if (settings.dislikes) votes = app.community.votes(v.id) }
     LaunchedEffect(v.id) { listState.scrollToItem(0) }
 
+    var moreOpen by remember { mutableStateOf(false) }
+    var topComment by remember(v.id) { mutableStateOf<Comment?>(null) }
+    var commentCount by remember(v.id) { mutableIntStateOf(-1) }
+    LaunchedEffect(v.id, settings.showComments) {
+        if (settings.showComments) runCatching { YouTube.comments(v.id) }.onSuccess { (c, page) -> commentCount = c; topComment = page.items.firstOrNull() }
+    }
+    val tint by rememberThumbColor(v)
+    val bg = MaterialTheme.colorScheme.background
+
+    // The area under the player takes a soft colour from the video's thumbnail.
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tint.copy(alpha = 0.32f), 0.45f to bg))) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // title + stats: tap for the full description
         item {
-            Column(Modifier.clickable { descOpen = !descOpen }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleLarge, maxLines = if (descOpen) 6 else 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.clickable { descOpen = true }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Text(
-                        listOf(Fmt.views(v.views), Fmt.ago(v.uploadedAt, v.uploaded)).filter { it.isNotBlank() }.joinToString(" • "),
+                        listOf(Fmt.views(v.views), Fmt.ago(v.uploadedAt, v.uploaded)).filter { it.isNotBlank() }.joinToString(" • ") + "  ·  more",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                     )
-                    Icon(Icons.Default.ExpandMore, "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -551,7 +586,7 @@ private fun WatchDetails(onQuality: () -> Unit) {
         if (isMusic) item {
             var dismissed by remember(v.id) { mutableStateOf(false) }
             if (!dismissed) Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -570,7 +605,7 @@ private fun WatchDetails(onQuality: () -> Unit) {
         if (cur.loading && info == null) item { Loading() }
         cur.error?.let { err ->
             item {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(16.dp)) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(16.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(err, color = MaterialTheme.colorScheme.onErrorContainer)
                         TextButton(onClick = { PlayerManager.reload() }) { Text("Retry") }
@@ -580,8 +615,8 @@ private fun WatchDetails(onQuality: () -> Unit) {
         }
         // channel
         item {
-            Row(Modifier.fillMaxWidth().clickable { if (v.channelId.isNotBlank()) nav.channel(v.channelId) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(v.channelAvatar, v.channelName, 40.dp)
+            Row(Modifier.fillMaxWidth().clickable { if (v.channelId.isNotBlank()) nav.channel(v.channelId) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(v.channelAvatar, v.channelName, 42.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(v.channelName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     info?.uploaderSubscriberCount?.takeIf { it >= 0 }?.let {
@@ -591,38 +626,28 @@ private fun WatchDetails(onQuality: () -> Unit) {
                 if (v.channelId.isNotBlank()) SubscribeButton(com.vitube.app.data.Channel(v.channelId, v.channelName, v.channelAvatar), small = true)
             }
         }
-        // actions
+        // main actions; everything else is under More
         item {
             val liked = lib.liked.any { it.id == v.id }
             val likeCount = (info?.likeCount ?: -1).takeIf { it >= 0 } ?: votes?.likes
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
-                    Chip(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likeCount?.let { Fmt.count(it) } ?: "Like", selected = liked) {
+                    PillButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likeCount?.let { Fmt.count(it) } ?: "Like", selected = liked) {
                         snackbar(if (app.library.toggleLike(v)) "Added to Liked videos" else "Removed from Liked videos")
                     }
                 }
-                if (settings.dislikes) item { Chip(Icons.Filled.ThumbDown, votes?.let { Fmt.count(it.dislikes) } ?: "…") { snackbar("Estimated by Return YouTube Dislike") } }
-                item { Chip(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { playlistDialog = true } }
-                item { Chip(Icons.Default.Share, "Share") { shareVideo(context, v, PlayerManager.player.currentPosition / 1000) } }
-                item { Chip(if (settings.captions) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaption, "CC English", selected = settings.captions) { PlayerManager.setCaptions(!settings.captions) } }
-                item { Chip(Icons.Default.HighQuality, PlayerManager.qualityLabel(cur.quality).replace(" Enhanced", "+")) { onQuality() } }
-                item { SleepTimerChip() }
-                item {
-                    var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
-                    Chip(Icons.Default.Repeat, "Loop", selected = loop) {
-                        loop = !loop
-                        PlayerManager.player.repeatMode = if (loop) androidx.media3.common.Player.REPEAT_MODE_ONE else androidx.media3.common.Player.REPEAT_MODE_OFF
-                    }
-                }
+                if (settings.dislikes) item { PillButton(Icons.Outlined.ThumbDown, votes?.let { Fmt.count(it.dislikes) } ?: "…") { snackbar("Estimated by Return YouTube Dislike") } }
+                item { PillButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { playlistDialog = true } }
+                item { PillButton(Icons.Default.Share, "Share") { shareVideo(context, v, PlayerManager.player.currentPosition / 1000) } }
                 if (info != null) item { DownloadChip(context, info) }
-                item { Chip(Icons.Default.OpenInBrowser, "YouTube") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v.url))) } }
+                item { PillButton(Icons.Default.MoreHoriz, "More") { moreOpen = true } }
             }
         }
-        // description + chapters
+        // description card
         if (info != null) item {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).clickable { descOpen = !descOpen },
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f), shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clickable { descOpen = true },
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
@@ -634,44 +659,48 @@ private fun WatchDetails(onQuality: () -> Unit) {
                         style = MaterialTheme.typography.labelLarge,
                     )
                     val text = remember(info.id) { htmlToText(info.description?.content()) }
-                    if (text.isNotBlank()) {
-                        Text(
-                            linkify(text) { PlayerManager.player.seekTo(it * 1000L) },
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = if (descOpen) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                    if (descOpen && info.tags.isNotEmpty()) {
-                        Text(info.tags.take(12).joinToString("  ") { "#" + it.replace(" ", "") }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                    }
-                    Text(if (descOpen) "Show less" else "Show more", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    Text("Show more", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
+        // chapters strip
         if (cur.chapters.isNotEmpty()) item {
             Text("Chapters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(cur.chapters) { c ->
-                    Column(Modifier.width(150.dp).clip(RoundedCornerShape(10.dp)).clickable { PlayerManager.player.seekTo(c.startSec * 1000L) }) {
-                        if (c.thumbnail != null) AsyncImage(c.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
-                        Text(Fmt.duration(c.startSec.toLong()).ifBlank { "0:00" }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
-                        Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.width(156.dp).clip(RoundedCornerShape(14.dp)).clickable { PlayerManager.player.seekTo(c.startSec * 1000L) }) {
+                        Box {
+                            if (c.thumbnail != null) AsyncImage(c.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)))
+                            else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                            Text(
+                                Fmt.duration(c.startSec.toLong()).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                        Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
         }
-        // comments entry
-        if (settings.showComments && info != null) item {
+        // comments preview
+        if (settings.showComments && info != null && commentCount != -2) item {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().padding(16.dp).clickable { commentsOpen = true },
             ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Comment, null)
-                    Text("Comments", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                    Icon(Icons.Default.ExpandMore, null)
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Comments", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        if (commentCount > 0) Text(Fmt.count(commentCount.toLong()), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Default.ExpandMore, null)
+                    }
+                    topComment?.let { c ->
+                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(c.authorAvatar, c.author, 26.dp)
+                            Text(c.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
+                        }
+                    } ?: Text("Tap to read the comments", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -691,18 +720,105 @@ private fun WatchDetails(onQuality: () -> Unit) {
         }
         // up next
         item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Up next", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text("Autoplay", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
-                Switch(checked = settings.autoplay, onCheckedChange = { on -> app.settings.update { it.copy(autoplay = on) } })
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Up next", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text("Autoplay", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
+                    Switch(checked = settings.autoplay, onCheckedChange = { on -> app.settings.update { it.copy(autoplay = on) } })
+                }
             }
         }
         items(filter(cur.related).filterNot { it is Item.V && it.video.isShort }, key = { it.hashCode() }) { ItemView(it, layout = "row") }
+    }
     }
 
     if (playlistDialog) SaveToPlaylistDialog(v) { playlistDialog = false }
     if (commentsOpen) {
         ModalBottomSheet(onDismissRequest = { commentsOpen = false }) { CommentsSheet(v.id) }
+    }
+    if (descOpen && info != null) ModalBottomSheet(onDismissRequest = { descOpen = false }) { DescriptionSheet(cur, info) }
+    if (moreOpen) ModalBottomSheet(onDismissRequest = { moreOpen = false }) { MoreSheet(cur, onQuality = { moreOpen = false; onQuality() }) { moreOpen = false } }
+}
+
+/** Full description: title, stats, text with tappable timestamps, chapters and tags. */
+@Composable
+private fun DescriptionSheet(cur: com.vitube.app.player.NowPlaying, info: org.schabi.newpipe.extractor.stream.StreamInfo) {
+    val text = remember(info.id) { htmlToText(info.description?.content()) }
+    LazyColumn(Modifier.fillMaxWidth().height(620.dp), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+        item { Text(cur.video.title, style = MaterialTheme.typography.titleLarge) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                StatBlock(info.likeCount.takeIf { it >= 0 }?.let { Fmt.count(it) } ?: "–", "Likes")
+                StatBlock(info.viewCount.takeIf { it >= 0 }?.let { "%,d".format(it) } ?: "–", "Views")
+                StatBlock(info.uploadDate?.instant?.toEpochMilli()?.let { Fmt.date(it) } ?: info.textualUploadDate ?: "–", "Uploaded")
+            }
+        }
+        if (text.isNotBlank()) item { Text(linkify(text) { PlayerManager.player.seekTo(it * 1000L) }, style = MaterialTheme.typography.bodyMedium) }
+        if (cur.chapters.isNotEmpty()) {
+            item { Text("Chapters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
+            items(cur.chapters) { c ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { PlayerManager.player.seekTo(c.startSec * 1000L) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (c.thumbnail != null) AsyncImage(c.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(c.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(Fmt.duration(c.startSec.toLong()).ifBlank { "0:00" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+        if (info.tags.isNotEmpty()) item {
+            Text(info.tags.take(20).joinToString("  ") { "#" + it.replace(" ", "") }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 16.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatBlock(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Everything that isn't a main action: captions, quality, loop, sleep timer, music, YouTube. */
+@Composable
+private fun MoreSheet(cur: com.vitube.app.player.NowPlaying, onQuality: () -> Unit, onDismiss: () -> Unit) {
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Captions (English)") }, leadingContent = { Icon(Icons.Outlined.ClosedCaption, null) },
+            trailingContent = { Switch(settings.captions, { PlayerManager.setCaptions(it) }) },
+        )
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Quality") }, supportingContent = { Text(PlayerManager.qualityLabel(cur.quality)) }, leadingContent = { Icon(Icons.Default.HighQuality, null) },
+            modifier = Modifier.clickable(onClick = onQuality),
+        )
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Loop video") }, leadingContent = { Icon(Icons.Default.Repeat, null) },
+            trailingContent = {
+                Switch(loop, { on ->
+                    loop = on
+                    PlayerManager.player.repeatMode = if (on) androidx.media3.common.Player.REPEAT_MODE_ONE else androidx.media3.common.Player.REPEAT_MODE_OFF
+                })
+            },
+        )
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Sleep timer", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            SleepTimerChip()
+        }
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Play as music (ViMusic)") }, leadingContent = { Icon(Icons.Filled.MusicNote, null) },
+            modifier = Modifier.clickable { onDismiss(); com.vitube.app.ui.ViMusic.play(context, listOf(cur.video), 0, cur.video.title) },
+        )
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Open in YouTube") }, leadingContent = { Icon(Icons.Default.OpenInBrowser, null) },
+            modifier = Modifier.clickable { onDismiss(); context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cur.video.url))) },
+        )
     }
 }
 

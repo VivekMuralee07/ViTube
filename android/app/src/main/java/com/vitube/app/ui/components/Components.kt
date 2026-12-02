@@ -60,6 +60,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -121,7 +122,7 @@ fun Thumbnail(video: Video, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
-                color = MaterialTheme.colorScheme.primary,
+                color = Color(0xFFFF2D55),
                 trackColor = Color.White.copy(alpha = 0.35f),
                 drawStopIndicator = {},
                 gapSize = 0.dp,
@@ -165,15 +166,15 @@ fun Video.statsLine(): String = listOf(Fmt.views(views), Fmt.ago(uploadedAt, upl
 @Composable
 fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList()) {
     val nav = LocalNav.current
-    Column(Modifier.fillMaxWidth().clickable { nav.play(video, queue, queueTitle) }.padding(bottom = 14.dp)) {
-        Thumbnail(video, Modifier.fillMaxWidth(), corner = 0.dp)
-        Row(Modifier.padding(start = 12.dp, top = 10.dp)) {
+    Column(Modifier.fillMaxWidth().clickable { nav.play(video, queue, queueTitle) }.padding(top = 4.dp, bottom = 16.dp)) {
+        Thumbnail(video, Modifier.fillMaxWidth().padding(horizontal = 12.dp), corner = 18.dp)
+        Row(Modifier.padding(start = 14.dp, top = 10.dp)) {
             if (video.channelId.isNotBlank()) {
-                Avatar(video.channelAvatar, video.channelName, 36.dp, Modifier.clickable { nav.channel(video.channelId) })
+                Avatar(video.channelAvatar, video.channelName, 40.dp, Modifier.clickable { nav.channel(video.channelId) })
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOf(video.channelName, video.statsLine()).filter { it.isNotBlank() }.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -195,7 +196,7 @@ fun VideoRow(video: Video, queue: List<Video> = emptyList(), queueTitle: String?
             .clickable { onClick?.invoke() ?: nav.play(video, queue, queueTitle) }
             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        Thumbnail(video, Modifier.width(160.dp), corner = 10.dp)
+        Thumbnail(video, Modifier.width(164.dp), corner = 14.dp)
         Column(Modifier.weight(1f).padding(start = 12.dp, top = 2.dp)) {
             Text(video.title.ifBlank { "Video ${video.id}" }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (video.channelName.isNotBlank()) {
@@ -287,15 +288,17 @@ fun SubscribeButton(channel: Channel, small: Boolean = false) {
     val lib by app.library.state.collectAsStateWithLifecycle()
     val subscribed = lib.subscriptions.any { it.id == channel.id }
     val snackbar = LocalSnackbar.current
+    val (scale, bounce) = rememberBounce()
     val onClick = {
+        bounce()
         val now = app.library.toggleSubscription(channel)
         snackbar(if (now) "Subscribed to ${channel.name}" else "Unsubscribed")
     }
     val padding = if (small) PaddingValues(horizontal = 12.dp, vertical = 0.dp) else ButtonDefaults.ContentPadding
     if (subscribed) {
-        FilledTonalButton(onClick = onClick, contentPadding = padding) { Icon(Icons.Default.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Subscribed") }
+        FilledTonalButton(onClick = onClick, contentPadding = padding, modifier = Modifier.scale(scale)) { Icon(Icons.Default.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Subscribed") }
     } else {
-        Button(onClick = onClick, contentPadding = padding) { Icon(Icons.Default.NotificationsNone, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Subscribe") }
+        Button(onClick = onClick, contentPadding = padding, modifier = Modifier.scale(scale)) { Icon(Icons.Default.NotificationsNone, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Subscribe") }
     }
 }
 
@@ -394,8 +397,10 @@ fun SectionHeader(title: String, onMore: (() -> Unit)? = null) {
 
 // ───────── states ─────────
 @Composable
-fun Loading(modifier: Modifier = Modifier.fillMaxWidth().padding(40.dp)) {
-    Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+fun Loading(modifier: Modifier? = null) {
+    // Default: placeholder cards in the shape of what's coming (a spinner only when a modifier is given).
+    if (modifier == null) Column { repeat(2) { SkeletonCard() } }
+    else Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
 @Composable

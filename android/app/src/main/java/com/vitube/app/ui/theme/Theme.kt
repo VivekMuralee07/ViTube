@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vitube.app.data.AppSettings
 import com.vitube.app.data.ThemeMode
@@ -79,14 +80,35 @@ private fun accentScheme(accent: Color, dark: Boolean, pureBlack: Boolean): Colo
     }
 }
 
+@kotlin.OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun outfit(weight: Int) = androidx.compose.ui.text.font.Font(
+    com.vitube.app.R.font.outfit, FontWeight(weight),
+    variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(weight)),
+)
+
+/** Outfit (SIL Open Font License): the rounded heading face shared with ViMusic. */
+val Outfit = androidx.compose.ui.text.font.FontFamily(outfit(400), outfit(500), outfit(600), outfit(700), outfit(800))
+
 private val AppTypography = Typography().run {
     copy(
-        headlineSmall = headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp),
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold),
-        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        headlineLarge = headlineLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        headlineMedium = headlineMedium.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        headlineSmall = headlineSmall.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp),
+        titleLarge = titleLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.Bold),
+        titleMedium = titleMedium.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
+        titleSmall = titleSmall.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
+        labelLarge = labelLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
     )
 }
+
+/** Softer, rounder cards and sheets (same as ViMusic). */
+private val AppShapes = androidx.compose.material3.Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+)
 
 @Composable
 fun ViTubeTheme(settings: AppSettings, content: @Composable () -> Unit) {
@@ -96,7 +118,7 @@ fun ViTubeTheme(settings: AppSettings, content: @Composable () -> Unit) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else accentScheme(Color(settings.accent.argb), dark, settings.pureBlack)
     if (dark && settings.pureBlack) scheme = scheme.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black)
-    MaterialTheme(colorScheme = scheme, typography = AppTypography, content = content)
+    MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
 }
 
 val BrandGradient = listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))
