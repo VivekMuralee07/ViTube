@@ -179,6 +179,11 @@ fun HomeScreen() {
     val discover by com.vitube.app.data.Discover.items.collectAsStateWithLifecycle()
     val discoverLoading by com.vitube.app.data.Discover.loading.collectAsStateWithLifecycle()
     LaunchedEffect(lib.subscriptions.size) { Feed.load(lib.subscriptions) }
+    // Recommendations from what you watched most recently (reloads when your history changes).
+    val watchedRecs by com.vitube.app.data.WatchedRecs.items.collectAsStateWithLifecycle()
+    val watchedLoading by com.vitube.app.data.WatchedRecs.loading.collectAsStateWithLifecycle()
+    val recentKey = lib.history.take(6).joinToString { it.video.id }
+    LaunchedEffect(recentKey) { com.vitube.app.data.WatchedRecs.load(lib.history.map { it.video }) }
     LaunchedEffect(feed != null) {
         if (feed != null) com.vitube.app.data.Discover.load(lib.history.map { it.video }, feed.orEmpty(), lib.subscriptions)
     }
@@ -197,6 +202,7 @@ fun HomeScreen() {
             scope.launch {
                 Feed.load(lib.subscriptions, force = true)
                 com.vitube.app.data.Discover.load(lib.history.map { it.video }, Feed.items.value.orEmpty(), lib.subscriptions, force = true)
+                com.vitube.app.data.WatchedRecs.load(lib.history.map { it.video }, force = true)
             }
         }) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -249,7 +255,8 @@ fun HomeScreen() {
                 }
                 error?.let { e -> item { ErrorState(e) { scope.launch { Feed.load(lib.subscriptions, true) } } } }
                 if (feed != null && videos.isEmpty()) item { EmptyState(Icons.Outlined.Subscriptions, "Nothing here", "No videos match this filter.") }
-                if (videos.isNotEmpty()) item {
+                val showingRecs = chip == "foryou" && watchedRecs.isNotEmpty()
+                if (videos.isNotEmpty() && !showingRecs) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { SectionHeader(when (chip) { "foryou" -> "For you"; "discover" -> "Discover new channels"; else -> "Latest from your subscriptions" }) }
                         if (chip == "foryou") IconButton(onClick = { reshuffle() }, modifier = Modifier.padding(top = 6.dp, end = 8.dp)) {
@@ -257,7 +264,56 @@ fun HomeScreen() {
                         }
                     }
                 }
-                if (chip == "foryou" && videos.isNotEmpty()) {
+                // Based on your recent watching: related videos of what you watched last, shown first.
+                val recs = if (chip == "foryou") filter(watchedRecs.map { Item.V(it) }).map { (it as Item.V).video }
+                    .filter { !isVertical(it) && app.library.progressRatio(it.id) < 0.9f } else emptyList()
+                if (chip == "foryou" && recs.isNotEmpty()) {
+                    val recIds = recs.map { it.id }.toSet()
+                    val more = videos.filterNot { it.id in recIds }
+                    item(key = "featured") { FeaturedCard(recs.first(), recs, "Based on your recent watching") }
+                    item(key = "recsHeader") {
+                        val last = lib.history.firstOrNull()?.video?.title
+                        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)) {
+                            Text("Based on your recent watching", style = MaterialTheme.typography.titleLarge)
+                            if (last != null) Text("Starting with videos like “${last.take(50)}”", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                    items(recs.drop(1).take(14), key = { "r" + it.id }) { VideoCard(it, recs, "Based on your recent watching") }
+                    val cw = continueWatching()
+                    if (cw.isNotEmpty()) item(key = "cw") {
+                        ShelfSection("Continue watching", "History" to { nav.go("history") }) {
+                            items(cw, key = { "cw" + it.first.id }) { (v, p) -> ShelfVideoCard(v, emptyList(), null, p, 260.dp) }
+                        }
+                    }
+                    items(recs.drop(15).take(10), key = { "r" + it.id }) { VideoCard(it, recs, "Based on your recent watching") }
+                    // Then random videos (subscriptions + discovery) below.
+                    item(key = "moreHeader") {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                            Text("More to explore", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp).weight(1f))
+                            IconButton(onClick = { reshuffle() }, modifier = Modifier.padding(end = 8.dp)) { Icon(Icons.Default.Shuffle, "Shuffle") }
+                        }
+                    }
+                    items(more.take(4), key = { "f" + it.id }) { VideoCard(it, more, "For you") }
+                    val latest = regular.sortedByDescending { it.uploadedAt ?: 0 }.filterNot { it.id in recIds }.take(15)
+                    if (latest.isNotEmpty()) item(key = "subs") {
+                        ShelfSection("From your subscriptions", "See all" to { chip = "latest" }) {
+                            items(latest, key = { "s" + it.id }) { ShelfVideoCard(it, latest, "Subscriptions") }
+                        }
+                    }
+                    val shorts = all.filter { it.isShort }.take(15)
+                    if (shorts.isNotEmpty()) item(key = "shorts") {
+                        ShelfSection("Shorts", "Open Shorts" to { nav.go("shorts") }) {
+                            items(shorts, key = { "sh" + it.id }) { v -> ShortCard(v) { nav.play(v) } }
+                        }
+                    }
+                    items(more.drop(4).take(150), key = { "g" + it.id }) { VideoCard(it, more, "For you") }
+                } else if (chip == "foryou" && videos.isNotEmpty()) {
+                    if (watchedLoading && lib.history.isNotEmpty()) item(key = "recsLoading") {
+                        Column {
+                            Text("Finding videos based on your recent watching…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                            com.vitube.app.ui.components.SkeletonCard()
+                        }
+                    }
                     // Magazine layout: a featured video, then cards mixed with shelves of different shapes.
                     item(key = "featured") { FeaturedCard(videos.first(), videos, "For you") }
                     items(videos.drop(1).take(4), key = { "f" + it.id }) { VideoCard(it, videos, "For you") }
