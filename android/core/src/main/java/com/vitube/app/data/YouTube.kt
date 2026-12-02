@@ -128,8 +128,9 @@ object YouTube {
     }
 
     /** YouTube Music song search (results play as audio in the Music tab). */
-    suspend fun musicSearch(query: String): Paged<Item> = withContext(Dispatchers.IO) {
-        val handler = service.searchQHFactory.fromQuery(query, listOf("music_songs"), "")
+    /** YouTube Music search. [filter]: music_songs, music_videos, music_albums, music_playlists or music_artists. */
+    suspend fun musicSearch(query: String, filter: String = "music_songs"): Paged<Item> = withContext(Dispatchers.IO) {
+        val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
         val info = SearchInfo.getInfo(service, handler)
         Paged(info.relatedItems.mapNotNull { toItem(it) }, searchNext(handler, info.nextPage))
     }

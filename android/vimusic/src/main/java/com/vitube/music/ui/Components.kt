@@ -169,7 +169,7 @@ fun SongMenu(song: Video, extra: List<SongAction> = emptyList()) {
                 },
             )
             DropdownMenuItem(text = { Text("Start radio") }, leadingIcon = { Icon(Icons.Default.Radio, null) }, onClick = { open = false; MusicPlayer.startRadio(song); UiEvents.openNowPlaying() })
-            if (Music.artist(song).isNotBlank()) DropdownMenuItem(text = { Text("More from ${Music.artist(song)}") }, leadingIcon = { Icon(Icons.Default.Person, null) }, onClick = { open = false; UiEvents.search(Music.artist(song)) })
+            if (Music.artist(song).isNotBlank()) DropdownMenuItem(text = { Text("More from ${Music.artist(song)}") }, leadingIcon = { Icon(Icons.Default.Person, null) }, onClick = { open = false; UiEvents.openArtist(Music.artist(song)) })
             DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = { open = false; share(context, song) })
             DropdownMenuItem(text = { Text("Watch video in ViTube") }, leadingIcon = { Icon(Icons.Default.OndemandVideo, null) }, onClick = { open = false; openInViTube(context, song) })
         }
