@@ -42,7 +42,13 @@ object Music {
      */
     suspend fun officialVideo(song: Video): Video {
         officialCache[song.id]?.let { return it }
-        // Look at the upload itself: YouTube Music songs are usually auto-generated audio uploads
+        // 1) YouTube Music's own link between a song and its official video (exact, when it exists).
+        when (val c = Counterpart.find(song.id)) {
+            Counterpart.Result.IsVideo -> { officialCache[song.id] = song; return song }
+            is Counterpart.Result.Video -> { val v = song.copy(id = c.id); officialCache[song.id] = v; return v }
+            Counterpart.Result.Unknown -> {}
+        }
+        // 2) Otherwise search for it. Look at the upload itself: YouTube Music songs are usually auto-generated audio uploads
         // ("Provided to YouTube by …", on an "Artist - Topic" channel) even when search shows the artist's name.
         val info = runCatching { YouTube.stream(song.id) }.getOrNull()
         val uploader = info?.uploaderName ?: song.channelName

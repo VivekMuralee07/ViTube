@@ -33,6 +33,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -72,6 +77,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -154,14 +161,14 @@ fun WatchScreen() {
 
     if (pip || fullscreen) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlayerSurface(Modifier.fillMaxSize(), showControls = !pip, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
+            PlayerSurface(Modifier.fillMaxSize(), showControls = !pip, isFullscreen = true, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
         }
         return
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.background(Color.Black).statusBarsPadding()) {
-            PlayerSurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
+            PlayerSurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f), showControls = true, isFullscreen = false, onFullscreen = { fullscreen = it }, onQuality = { qualityDialog = true })
         }
         val cur = now
         when {
@@ -174,7 +181,7 @@ fun WatchScreen() {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit) {
+private fun PlayerSurface(modifier: Modifier, showControls: Boolean, isFullscreen: Boolean, onFullscreen: (Boolean) -> Unit, onQuality: () -> Unit) {
     var controlsVisible by remember { mutableStateOf(true) }
     val locked = remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
@@ -183,6 +190,14 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
     var statsOpen by remember { mutableStateOf(false) }
     val now by PlayerManager.now.collectAsStateWithLifecycle()
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    // Pinch to zoom: 1× (whole picture) up to 4×. "Fill" crops the video to cover the screen.
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var fill by remember { mutableStateOf(false) }
+    fun applyZoom(view: PlayerView?) {
+        val frame = view?.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+        frame.scaleX = zoom; frame.scaleY = zoom
+        view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
 
     // Hide the "+10 s" / "2×" hint shortly after it appears.
     LaunchedEffect(hint) { if (hint != null && hint?.startsWith("2×") != true) { delay(700); hint = null } }
@@ -204,6 +219,21 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
                     keepScreenOn = true
                     var holding = false
                     var savedSpeed = 1f
+                    var pinched = false
+                    val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                            if (locked.value) return false
+                            zoom = (zoom * d.scaleFactor).coerceIn(1f, 4f)
+                            applyZoom(this@apply)
+                            hint = "Zoom %.1f×".format(zoom)
+                            return true
+                        }
+                        override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
+                            if (zoom < 1.1f) zoom = 1f // snap back to the whole picture
+                            applyZoom(this@apply)
+                            hint = if (zoom == 1f) "Original size" else "Zoom %.1f×".format(zoom)
+                        }
+                    })
                     val detector = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
                         // Double-tap the left / right half to jump back / ahead 10 seconds.
                         override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
@@ -226,13 +256,19 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
                         }
                     })
                     setOnTouchListener { _, ev ->
-                        detector.onTouchEvent(ev)
+                        scaler.onTouchEvent(ev)
+                        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) pinched = false
+                        if (ev.pointerCount > 1 || scaler.isInProgress) pinched = true
+                        // The whole gesture counts as a pinch, so lifting the last finger doesn't toggle the controls.
+                        val pinching = pinched
+                        if (pinching && holding) { holding = false; PlayerManager.player.setPlaybackSpeed(savedSpeed) }
+                        if (!pinching) detector.onTouchEvent(ev)
                         if (holding && (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL)) {
                             holding = false
                             PlayerManager.player.setPlaybackSpeed(savedSpeed)
                             hint = null
                         }
-                        locked.value // while locked, swallow every touch
+                        locked.value || pinching // while locked (or pinching), the controls don't react
                     }
                     playerView = this
                 }
@@ -240,6 +276,7 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
             update = { view ->
                 if (view.player !== PlayerManager.player) view.player = PlayerManager.player
                 view.useController = showControls && !locked.value
+                view.setFullscreenButtonState(isFullscreen)
             },
             onRelease = { it.player = null },
         )
@@ -247,7 +284,7 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
         hint?.let { h ->
             Text(
                 h, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.align(if (h.startsWith("‹")) Alignment.CenterStart else if (h.startsWith("2×")) Alignment.TopCenter else Alignment.CenterEnd)
+                modifier = Modifier.align(if (h.startsWith("‹")) Alignment.CenterStart else if (h.startsWith("2×") || h.startsWith("Zoom") || h.startsWith("Original")) Alignment.TopCenter else Alignment.CenterEnd)
                     .padding(24.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -286,6 +323,20 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
                 Box {
                     OverlayButton(Icons.Default.MoreVert, null) { menuOpen = true }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (isFullscreen) "Exit full screen" else "Full screen") },
+                            leadingIcon = { Icon(if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, null) },
+                            onClick = { menuOpen = false; onFullscreen(!isFullscreen) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (fill) "Fit to screen" else "Zoom to fill") },
+                            leadingIcon = { Icon(if (fill) Icons.Default.FitScreen else Icons.Default.ZoomOutMap, null) },
+                            onClick = { menuOpen = false; fill = !fill; zoom = 1f; applyZoom(playerView); hint = if (fill) "Zoomed to fill" else "Original size" },
+                        )
+                        if (zoom > 1f) DropdownMenuItem(
+                            text = { Text("Reset zoom") }, leadingIcon = { Icon(Icons.Default.ZoomIn, null) },
+                            onClick = { menuOpen = false; zoom = 1f; applyZoom(playerView); hint = "Original size" },
+                        )
                         DropdownMenuItem(text = { Text("Stats for nerds") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { menuOpen = false; statsOpen = true })
                         DropdownMenuItem(text = { Text("Lock screen") }, leadingIcon = { Icon(Icons.Default.Lock, null) }, onClick = {
                             menuOpen = false; locked.value = true; playerView?.hideController()
