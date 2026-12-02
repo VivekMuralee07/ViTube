@@ -171,6 +171,7 @@ fun ViTubeAppUi(inPip: Boolean) {
     var onboarding by remember { mutableStateOf(!Onboarding.done(appContext)) }
 
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
+    LaunchedEffect(Unit) { com.vitube.app.data.KidsGuard.check() }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
     LaunchedEffect(Unit) {
         delay(3000)
@@ -244,6 +245,8 @@ fun ViTubeAppUi(inPip: Boolean) {
         }
         if (floating && !onWatch && !inPip && route != "shorts") FloatingPlayer(onExpand = { nav.watch() }, onDock = { setFloating(false) })
         if (onboarding && !inPip) OnboardingScreen(onImport = { onboarding = false; nav.go("import") }, onDone = { onboarding = false })
+        val timeUp by com.vitube.app.data.KidsGuard.timeUp.collectAsStateWithLifecycle()
+        if (timeUp && !inPip) TimeUpScreen()
         }
     }
 }
@@ -378,5 +381,33 @@ private fun MiniPlayer(onExpand: () -> Unit, onPopOut: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+
+/** Kids profile: today's watch time is used up. A parent can unlock with the PIN. */
+@Composable
+private fun TimeUpScreen() {
+    var asking by remember { mutableStateOf(false) }
+    val snackbar = LocalSnackbar.current
+    LaunchedEffect(Unit) { PlayerManager.player.pause() }
+    Box(
+        Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF1E1B4B), androidx.compose.ui.graphics.Color(0xFF0F0F12))))
+            .clickable(enabled = true, onClick = {}),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+            Text("🌙", style = MaterialTheme.typography.displayLarge)
+            Text("Time's up for today!", style = MaterialTheme.typography.headlineMedium, color = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(top = 16.dp))
+            Text(
+                "You've watched all of today's videos. See you tomorrow!", style = MaterialTheme.typography.bodyLarge,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
+            )
+            androidx.compose.material3.OutlinedButton(onClick = { asking = true }, modifier = Modifier.padding(top = 28.dp)) { Text("Parent: unlock with PIN", color = androidx.compose.ui.graphics.Color.White) }
+        }
+    }
+    if (asking) com.vitube.app.ui.screens.PinDialog("Parent PIN", onDismiss = { asking = false }) { pin ->
+        val p = com.vitube.app.ViTubeApp.instance.library.activeProfileInfo
+        if (p != null && com.vitube.app.data.KidsGuard.pinOk(pin)) { asking = false; com.vitube.app.data.KidsGuard.unlockToday(p.id) } else snackbar("Wrong PIN")
     }
 }

@@ -94,6 +94,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.vitube.app.ui.components.MenuAction
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.ui.graphics.Brush
 import com.vitube.app.ui.components.rememberThumbColor
@@ -561,8 +565,8 @@ private fun WatchDetails(onQuality: () -> Unit) {
     var moreOpen by remember { mutableStateOf(false) }
     var topComment by remember(v.id) { mutableStateOf<Comment?>(null) }
     var commentCount by remember(v.id) { mutableIntStateOf(-1) }
-    LaunchedEffect(v.id, settings.showComments) {
-        if (settings.showComments) runCatching { YouTube.comments(v.id) }.onSuccess { (c, page) -> commentCount = c; topComment = page.items.firstOrNull() }
+    LaunchedEffect(v.id, (settings.showComments && !app.library.kidsMode)) {
+        if ((settings.showComments && !app.library.kidsMode)) runCatching { YouTube.comments(v.id) }.onSuccess { (c, page) -> commentCount = c; topComment = page.items.firstOrNull() }
     }
     val tint by rememberThumbColor(v)
     val bg = MaterialTheme.colorScheme.background
@@ -684,7 +688,7 @@ private fun WatchDetails(onQuality: () -> Unit) {
             }
         }
         // comments preview
-        if (settings.showComments && info != null && commentCount != -2) item {
+        if ((settings.showComments && !app.library.kidsMode) && info != null && commentCount != -2) item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().padding(16.dp).clickable { commentsOpen = true },
@@ -707,14 +711,22 @@ private fun WatchDetails(onQuality: () -> Unit) {
         // queue
         if (cur.queue.size > 1) {
             item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null)
-                    Text(cur.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${cur.queueIndex + 1} / ${cur.queue.size}", style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                        Text(cur.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${cur.queueIndex + 1} of ${cur.queue.size} · ⋮ on a video to reorder or remove", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { PlayerManager.clearQueue() }) { Text("Clear") }
                 }
             }
             itemsIndexed(cur.queue, key = { i, q -> "q$i${q.id}" }) { i, q ->
-                VideoRow(q, highlighted = i == cur.queueIndex) { PlayerManager.play(q, cur.queue, cur.queueTitle) }
+                val actions = buildList {
+                    if (i > 0) add(MenuAction("Move up", Icons.Default.ArrowUpward) { PlayerManager.moveInQueue(i, i - 1) })
+                    if (i < cur.queue.size - 1) add(MenuAction("Move down", Icons.Default.ArrowDownward) { PlayerManager.moveInQueue(i, i + 1) })
+                    if (i != cur.queueIndex) add(MenuAction("Remove from queue", Icons.Default.Close) { PlayerManager.removeFromQueue(i) })
+                }
+                VideoRow(q, extraMenu = actions, highlighted = i == cur.queueIndex) { PlayerManager.play(q, cur.queue, cur.queueTitle) }
             }
             item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         }

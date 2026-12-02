@@ -239,6 +239,7 @@ object PlayerManager {
     ) {
         // ViTube always plays video now; audio-only listening lives in the ViMusic app.
         @Suppress("NAME_SHADOWING") val audioOnly = false
+        if (com.vitube.app.data.KidsGuard.check()) { _messages.tryEmit("Today's watch time is used up"); return }
         val cur = _now.value
         if (cur?.video?.id == video.id && cur.error == null && cur.audioOnly == audioOnly) {
             startMs?.let { player.seekTo(it) }
@@ -306,6 +307,55 @@ object PlayerManager {
         val n = nextVideo() ?: return
         val cur = _now.value
         play(n, cur?.queue.orEmpty(), cur?.queueTitle, audioOnly = cur?.audioOnly == true)
+    }
+
+    // ───────── queue editing ─────────
+    /** The queue as a list that always contains what's playing (a single video gets a one-item queue). */
+    private fun editableQueue(cur: NowPlaying): Pair<MutableList<Video>, Int> {
+        if (cur.queue.isNotEmpty() && cur.queueIndex in cur.queue.indices) return cur.queue.toMutableList() to cur.queueIndex
+        return mutableListOf(cur.video) to 0
+    }
+
+    /** Plays [v] right after the current video (or now, if nothing is playing). */
+    fun playNext(v: Video) {
+        val cur = _now.value ?: return play(v)
+        val (q, idx) = editableQueue(cur)
+        val keep = q.withIndex().filter { (i, x) -> x.id != v.id || i == idx }.map { it.value }.toMutableList()
+        val ci = keep.indexOfFirst { it.id == cur.video.id }.coerceAtLeast(0)
+        keep.add(ci + 1, v)
+        _now.value = cur.copy(queue = keep, queueIndex = ci, queueTitle = cur.queueTitle ?: "Queue")
+        _messages.tryEmit("Plays next: ${v.title}")
+    }
+
+    /** Adds [v] to the end of the queue (or plays it, if nothing is playing). */
+    fun addToQueue(v: Video) {
+        val cur = _now.value ?: return play(v)
+        val (q, idx) = editableQueue(cur)
+        val keep = q.withIndex().filter { (i, x) -> x.id != v.id || i == idx }.map { it.value }.toMutableList()
+        keep.add(v)
+        _now.value = cur.copy(queue = keep, queueIndex = keep.indexOfFirst { it.id == cur.video.id }.coerceAtLeast(0), queueTitle = cur.queueTitle ?: "Queue")
+        _messages.tryEmit("Added to queue · ${keep.size} videos")
+    }
+
+    fun removeFromQueue(i: Int) {
+        val cur = _now.value ?: return
+        if (i == cur.queueIndex || i !in cur.queue.indices) return
+        val q = cur.queue.filterIndexed { j, _ -> j != i }
+        _now.value = cur.copy(queue = q, queueIndex = if (i < cur.queueIndex) cur.queueIndex - 1 else cur.queueIndex)
+    }
+
+    fun moveInQueue(from: Int, to: Int) {
+        val cur = _now.value ?: return
+        if (from !in cur.queue.indices || to !in cur.queue.indices) return
+        val q = cur.queue.toMutableList().apply { add(to, removeAt(from)) }
+        _now.value = cur.copy(queue = q, queueIndex = q.indexOfFirst { it.id == cur.video.id })
+    }
+
+    /** Keeps only what's playing. */
+    fun clearQueue() {
+        val cur = _now.value ?: return
+        _now.value = cur.copy(queue = emptyList(), queueIndex = -1, queueTitle = null)
+        _messages.tryEmit("Queue cleared")
     }
 
     fun previous() {
@@ -534,7 +584,11 @@ object PlayerManager {
             while (isActive && player.isPlaying) {
                 checkSegments()
                 checkSleep()
-                if (++n % 20 == 0) saveProgress()
+                if (++n % 20 == 0) {
+                    saveProgress()
+                    // Kids profile: count watch time; pause when today's limit is reached.
+                    if (com.vitube.app.data.KidsGuard.tick(5)) { player.pause(); _messages.tryEmit("Time's up for today") }
+                }
                 delay(250)
             }
         }
@@ -578,6 +632,8 @@ object PlayerManager {
         val cur = _now.value ?: return
         if (cur.asShort) { shortEnded.tryEmit(cur.video.id); return }
         if (!cur.video.isLive && player.duration > 0) app.library.setProgress(cur.video.id, player.duration, player.duration)
+        // "Delete after watching": remove this video's download now that it's finished.
+        com.vitube.app.data.Downloads.onWatched(appContext, cur.video.id)
         if (sleepAtEnd) {
             cancelSleep()
             _messages.tryEmit("Sleep timer: stopped. Good night!")

@@ -39,7 +39,17 @@ data class LibraryData(
 )
 
 @Serializable
-data class Profile(val id: String, val name: String)
+data class Profile(
+    val id: String,
+    val name: String,
+    /** Kids profile: PIN-protected, with a daily time limit and its own blocked channels. */
+    val kids: Boolean = false,
+    val pin: String = "",
+    /** Daily watch limit in minutes (0 = no limit). */
+    val dailyLimitMin: Int = 0,
+    val blocked: Set<String> = emptySet(),
+    val hideShorts: Boolean = true,
+)
 
 @Serializable
 data class ProfileState(
@@ -224,6 +234,19 @@ class Library(context: Context) {
         switchProfile(id)
         return id
     }
+
+    /** The profile in use. */
+    val activeProfileInfo: Profile? get() = data.profiles.firstOrNull { it.id == data.activeProfile }
+    val kidsMode: Boolean get() = activeProfileInfo?.kids == true
+
+    fun createKidsProfile(name: String, pin: String, limitMin: Int): String {
+        val id = "k-" + UUID.randomUUID().toString().take(8)
+        edit { d -> d.copy(profiles = d.profiles + Profile(id, name.ifBlank { "Kids" }, kids = true, pin = pin, dailyLimitMin = limitMin)) }
+        switchProfile(id)
+        return id
+    }
+
+    fun updateProfile(id: String, fn: (Profile) -> Profile) = edit { d -> d.copy(profiles = d.profiles.map { if (it.id == id) fn(it) else it }) }
 
     fun renameProfile(id: String, name: String) = edit { d -> d.copy(profiles = d.profiles.map { if (it.id == id) it.copy(name = name) else it }) }
 

@@ -200,3 +200,32 @@ fun Collage(videos: List<Video>, modifier: Modifier, corner: Dp = 14.dp) {
         }
     }
 }
+
+/**
+ * Sharp vertical thumbnail for a Short. YouTube's usual thumbnails are 480×360 landscape images
+ * that look blurry when cropped to 9:16; Shorts also have an original-aspect-ratio thumbnail
+ * (oar2 / oardefault, up to 1080 px tall). Falls back step by step when one doesn't exist.
+ */
+@Composable
+fun ShortThumbImage(video: Video, modifier: Modifier = Modifier) {
+    val candidates = remember(video.id, video.thumbnail) {
+        val base = "https://i.ytimg.com/vi/${video.id}"
+        buildList {
+            add("$base/oar2.jpg")
+            add("$base/oardefault.jpg")
+            video.thumbnail?.takeIf { "oar" in it || "frame" in it }?.let { add(it) }
+            add("$base/maxresdefault.jpg")
+            add("$base/hq720.jpg")
+            video.thumbnail?.let { add(it) }
+            add("$base/hqdefault.jpg")
+        }.distinct()
+    }
+    var index by remember(candidates) { androidx.compose.runtime.mutableIntStateOf(0) }
+    coil3.compose.AsyncImage(
+        model = candidates[index.coerceAtMost(candidates.lastIndex)],
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = modifier,
+        onError = { if (index < candidates.lastIndex) index++ },
+    )
+}

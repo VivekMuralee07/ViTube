@@ -125,7 +125,7 @@ fun ShelfVideoCard(video: Video, queue: List<Video>, title: String?, progress: F
 @Composable
 fun ShortCard(video: Video, onClick: () -> Unit) {
     Box(Modifier.width(140.dp).aspectRatio(9f / 16f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick)) {
-        coil3.compose.AsyncImage(video.thumb, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        com.vitube.app.ui.components.ShortThumbImage(video, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
             Text(video.title, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -137,7 +137,7 @@ private fun ShortPage(video: Video, active: Boolean) {
             if (p.isPlaying) { p.pause(); paused = true } else { p.play(); paused = false }
         },
     ) {
-        AsyncImage(meta.thumb, null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        com.vitube.app.ui.components.ShortThumbImage(meta, Modifier.fillMaxSize())
         if (active) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
