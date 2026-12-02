@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +43,7 @@ import com.vitube.music.player.MusicPlayer
 
 /** Lyrics of [song]: synced lines follow the music (tap a line to jump there), otherwise plain text. */
 @Composable
-fun LyricsView(song: Video, position: Long, modifier: Modifier = Modifier) {
+fun LyricsView(song: Video, position: Long, modifier: Modifier = Modifier, big: Boolean = false) {
     val context = LocalContext.current
     var lyrics by remember(song.id) { mutableStateOf<SongLyrics?>(Lyrics.cached(song.id)) }
     var loading by remember(song.id) { mutableStateOf(lyrics == null) }
@@ -63,7 +65,7 @@ fun LyricsView(song: Video, position: Long, modifier: Modifier = Modifier) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode("$title $artist lyrics")))) }
                 }) { Icon(Icons.Default.Search, null); Text(" Search the web") }
             }
-            l.synced.isNotEmpty() -> SyncedLyrics(l, position)
+            l.synced.isNotEmpty() -> SyncedLyrics(l, position, big)
             else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(l.plain.orEmpty(), style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Footer(l, synced = false)
@@ -73,7 +75,7 @@ fun LyricsView(song: Video, position: Long, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SyncedLyrics(l: SongLyrics, position: Long) {
+private fun SyncedLyrics(l: SongLyrics, position: Long, big: Boolean) {
     val lines = l.synced
     val list = rememberLazyListState()
     // Show each line slightly early so it is on screen when it is sung.
@@ -84,12 +86,16 @@ private fun SyncedLyrics(l: SongLyrics, position: Long) {
     LazyColumn(state = list, contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
         itemsIndexed(lines) { i, line ->
             val active = i == current
+            // The line being sung is bigger and glows; sung lines fade.
+            val scale by androidx.compose.animation.core.animateFloatAsState(if (active && big) 1.08f else 1f, label = "line")
+            val base = if (big) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall
             Text(
                 line.text.ifBlank { "♪" },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                style = if (active && big) base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.White.copy(alpha = 0.6f), blurRadius = 24f)) else base,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = if (i < current) 0.35f else 0.5f),
-                modifier = Modifier.fillMaxWidth().clickable { MusicPlayer.seekTo(line.timeMs) }.padding(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+                    .clickable { MusicPlayer.seekTo(line.timeMs) }.padding(vertical = 2.dp),
             )
         }
         item { Footer(l, synced = true) }

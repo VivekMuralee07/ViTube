@@ -85,6 +85,9 @@ object MusicPlayer {
     val state: StateFlow<PlayerState> = _state
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
+    private val _playing = MutableStateFlow(false)
+    /** Whether music is playing right now (for the playing-bars animation and the widget). */
+    val playing: StateFlow<Boolean> = _playing
 
     private var originalQueue: List<Video> = emptyList()
     private var loadJob: Job? = null
@@ -139,6 +142,7 @@ object MusicPlayer {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (p === exo) _playing.value = isPlaying
             if (p === exo && isPlaying) { retries = 0; startTicker() }
         }
 
@@ -432,6 +436,7 @@ object MusicPlayer {
         incoming.volume = 1f
         old.stop(); old.clearMediaItems(); old.volume = 1f
         _sessionPlayerFlow.value = sessionPlayers[active]
+        _playing.value = incoming.isPlaying
         _state.update { it.copy(index = f.index, error = null, loading = false, offline = app.store.isDownloaded(f.song.id)) }
         app.store.addHistory(_state.value.queue.getOrNull(f.index) ?: f.song)
         prefetch(f.song)

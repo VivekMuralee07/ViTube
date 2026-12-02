@@ -179,7 +179,7 @@ fun AlbumScreen(id: String, title: String, back: () -> Unit) {
                 title = name, songs = list, back = back,
                 subtitle = listOf(ref?.uploader.orEmpty(), "${list.size} songs").filter { it.isNotBlank() }.joinToString(" • "),
                 headerActions = {
-                    TextButton(onClick = { store.createPlaylist(name, list); UiEvents.message("Saved “$name” to your playlists") }) { Text("Save") }
+                    TextButton(onClick = { store.createPlaylist(name, list, album = true, artist = ref?.uploader.orEmpty()); UiEvents.message("Saved “$name” to Library → Albums") }) { Text("Save") }
                     IconButton(onClick = { com.vitube.music.data.AudioDownloads.startAll(context, list); UiEvents.message("Downloading ${list.size} songs") }) {
                         Icon(Icons.Default.Download, "Download all")
                     }

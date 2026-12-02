@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.vitube.music.data.ThemeMode
 
 val Pink = Color(0xFFEC4899)
@@ -38,17 +39,48 @@ private val Light = lightColorScheme(
     outline = Color(0xFFBDB4BD), outlineVariant = Color(0xFFE0D8DF),
 )
 
+@kotlin.OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun outfit(weight: Int) = androidx.compose.ui.text.font.Font(
+    com.vitube.music.R.font.outfit, FontWeight(weight),
+    variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(weight)),
+)
+
+/** Outfit (SIL Open Font License): a rounded geometric face for headings and titles. */
+val Outfit = androidx.compose.ui.text.font.FontFamily(outfit(400), outfit(500), outfit(600), outfit(700), outfit(800))
+
 private val Type = Typography().run {
     copy(
-        headlineSmall = headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold),
-        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        displaySmall = displaySmall.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        headlineLarge = headlineLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        headlineMedium = headlineMedium.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        headlineSmall = headlineSmall.copy(fontFamily = Outfit, fontWeight = FontWeight.ExtraBold),
+        titleLarge = titleLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.Bold),
+        titleMedium = titleMedium.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
+        titleSmall = titleSmall.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
+        labelLarge = labelLarge.copy(fontFamily = Outfit, fontWeight = FontWeight.SemiBold),
     )
 }
 
+/** Softer, rounder cards and sheets. */
+private val Shapes = androidx.compose.material3.Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+)
+
+/** Dark colours with see-through surfaces, for panels drawn over artwork. */
+val PanelScheme get() = Dark.copy(background = Color.Transparent, surface = Color.Transparent)
+
+private val Black = Dark.copy(
+    background = Color.Black, surface = Color.Black,
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0A0A0C),
+    surfaceContainer = Color(0xFF0F0F12), surfaceContainerHigh = Color(0xFF16151A), surfaceContainerHighest = Color(0xFF1E1D23),
+)
+
 @Composable
-fun MusicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun MusicTheme(mode: ThemeMode, pureBlack: Boolean = false, content: @Composable () -> Unit) {
     val dark = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
-    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, content = content)
+    MaterialTheme(colorScheme = if (dark) (if (pureBlack) Black else Dark) else Light, typography = Type, shapes = Shapes, content = content)
 }

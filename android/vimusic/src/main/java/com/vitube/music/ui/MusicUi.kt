@@ -1,6 +1,15 @@
 package com.vitube.music.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.Alignment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
@@ -70,6 +79,8 @@ object UiEvents {
     val routes = MutableSharedFlow<String>(extraBufferCapacity = 1)
     /** Opens an artist's page (and closes Now Playing). */
     fun openArtist(name: String) { if (name.isNotBlank()) routes.tryEmit("artist/${Uri.encode(name)}") }
+    /** Opens any screen by route (and closes Now Playing). */
+    fun route(r: String) { routes.tryEmit(r) }
     fun openNowPlaying() { nowPlaying.tryEmit(Unit) }
     fun openSettings() { settings.tryEmit(Unit) }
     fun message(text: String) { messages.tryEmit(text) }
@@ -83,21 +94,23 @@ private val TABS = listOf(
     Tab("library", "Library", Icons.Outlined.LibraryMusic, Icons.Filled.LibraryMusic),
 )
 
+@kotlin.OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun MusicUi() {
     val data by MusicApp.instance.store.state.collectAsStateWithLifecycle()
-    MusicTheme(data.theme) {
+    MusicTheme(data.theme, data.pureBlack) {
         val nav = rememberNavController()
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var showNow by remember { mutableStateOf(false) }
-        var showSettings by remember { mutableStateOf(false) }
         val back by nav.currentBackStackEntryAsState()
         val route = back?.destination?.route.orEmpty()
         val go: (String) -> Unit = { nav.navigate(it) }
+        val st by MusicPlayer.state.collectAsStateWithLifecycle()
+        val hasSong = st.current != null
 
         LaunchedEffect(Unit) { UiEvents.nowPlaying.collect { showNow = true; UiEvents.nowPlaying.resetReplayCache() } }
-        LaunchedEffect(Unit) { UiEvents.settings.collect { showSettings = true } }
+        LaunchedEffect(Unit) { UiEvents.settings.collect { showNow = false; nav.navigate("settings") } }
         LaunchedEffect(Unit) { UiEvents.searches.collect { q -> showNow = false; nav.navigate("search?q=${Uri.encode(q)}") } }
         LaunchedEffect(Unit) { UiEvents.routes.collect { r -> showNow = false; nav.navigate(r) } }
         LaunchedEffect(Unit) { UiEvents.messages.collect { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } } }
@@ -107,13 +120,14 @@ fun MusicUi() {
             if (MusicApp.instance.store.data.autoUpdate) MusicApp.instance.updater.check()
         }
 
-        Box(Modifier.fillMaxSize()) {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbar) },
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
-                    Column {
-                        MiniPlayer(onOpen = { showNow = true })
+        // The mini player and Now Playing share their artwork: it grows from the mini player when opened.
+        SharedTransitionLayout(Modifier.fillMaxSize()) {
+            val shared = this
+            Box(Modifier.fillMaxSize()) {
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (hasSong) 76.dp else 0.dp)) },
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
                         NavigationBar {
                             TABS.forEach { t ->
                                 val sel = route.substringBefore('?') == t.route
@@ -131,93 +145,37 @@ fun MusicUi() {
                                 )
                             }
                         }
+                    },
+                ) { padding ->
+                    NavHost(nav, startDestination = "home", modifier = Modifier.padding(padding).padding(bottom = if (hasSong) 76.dp else 0.dp)) {
+                        composable("home") { HomeScreen(go) }
+                        composable("search") { SearchScreen("", { nav.popBackStack() }, go) }
+                        composable("search?q={q}") { SearchScreen(Uri.decode(it.arguments?.getString("q").orEmpty()), { nav.popBackStack() }, go) }
+                        composable("artist/{name}") { ArtistScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), go) { nav.popBackStack() } }
+                        composable("album/{id}?title={title}") { AlbumScreen(it.arguments?.getString("id").orEmpty(), Uri.decode(it.arguments?.getString("title").orEmpty())) { nav.popBackStack() } }
+                        composable("library") { LibraryScreen(go) }
+                        composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
+                        composable("list/{kind}") { SpecialList(it.arguments?.getString("kind").orEmpty()) { nav.popBackStack() } }
+                        composable("settings") { SettingsScreen(go) { nav.popBackStack() } }
+                        composable("equalizer") { EqualizerScreen { nav.popBackStack() } }
                     }
-                },
-            ) { padding ->
-                NavHost(nav, startDestination = "home", modifier = Modifier.padding(padding)) {
-                    composable("home") { HomeScreen(go) }
-                    composable("search") { SearchScreen("", { nav.popBackStack() }, go) }
-                    composable("search?q={q}") { SearchScreen(Uri.decode(it.arguments?.getString("q").orEmpty()), { nav.popBackStack() }, go) }
-                    composable("artist/{name}") { ArtistScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), go) { nav.popBackStack() } }
-                    composable("album/{id}?title={title}") { AlbumScreen(it.arguments?.getString("id").orEmpty(), Uri.decode(it.arguments?.getString("title").orEmpty())) { nav.popBackStack() } }
-                    composable("library") { LibraryScreen(go) }
-                    composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
-                    composable("list/{kind}") { SpecialList(it.arguments?.getString("kind").orEmpty()) { nav.popBackStack() } }
                 }
-            }
-            AnimatedVisibility(showNow, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-                NowPlaying(onClose = { showNow = false })
+                val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
+                AnimatedContent(
+                    targetState = showNow && hasSong,
+                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) },
+                    label = "nowPlaying",
+                ) { open ->
+                    val artModifier = with(shared) { Modifier.sharedElement(rememberSharedContentState("artwork"), this@AnimatedContent) }
+                    if (open) NowPlaying(onClose = { showNow = false }, artModifier = artModifier)
+                    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        MiniPlayer(onOpen = { showNow = true }, modifier = Modifier.padding(bottom = navBar), artModifier = artModifier)
+                    }
+                }
             }
         }
-        if (showSettings) SettingsDialog { showSettings = false }
         UpdateDialog()
     }
-}
-
-@Composable
-private fun SettingsDialog(onDismiss: () -> Unit) {
-    val store = MusicApp.instance.store
-    val data by store.state.collectAsStateWithLifecycle()
-    val updater = MusicApp.instance.updater
-    val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var soundOpen by remember { mutableStateOf(false) }
-    if (soundOpen) SoundDialog { soundOpen = false }
-    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportJson().toByteArray()) } }
-            .onSuccess { UiEvents.message("Library backed up") }.onFailure { UiEvents.message("Backup failed: ${it.message}") }
-    }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching { context.contentResolver.openInputStream(uri)!!.use { store.importJson(it.readBytes().decodeToString()) } }
-            .onSuccess { UiEvents.message("Restored · $it playlists") }.onFailure { UiEvents.message("That isn't a ViMusic backup") }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Settings") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Theme", style = MaterialTheme.typography.titleSmall)
-                SingleChoiceSegmentedButtonRow(Modifier.padding(vertical = 8.dp)) {
-                    ThemeMode.entries.forEachIndexed { i, m ->
-                        SegmentedButton(selected = data.theme == m, onClick = { store.edit { it.copy(theme = m) } }, shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size)) { Text(m.label) }
-                    }
-                }
-                ListItem(
-                    headlineContent = { Text("Audio quality: Best") },
-                    supportingContent = { Text("Always the highest bitrate YouTube offers (Opus ~160 kbps or AAC 128 kbps), for streaming and downloads") },
-                )
-                ListItem(
-                    headlineContent = { Text("Equalizer & sound") },
-                    supportingContent = { Text(listOfNotNull(if (data.eqEnabled) "Equalizer on" else "Equalizer off", if (data.normalize) "levelled volume" else null, if (data.crossfade > 0) "crossfade ${data.crossfade} s" else null).joinToString(" · ")) },
-                    modifier = Modifier.clickable { soundOpen = true },
-                )
-                ListItem(
-                    headlineContent = { Text("Skip silence") },
-                    supportingContent = { Text("Cut quiet gaps at the start and end of songs") },
-                    trailingContent = { Switch(data.skipSilence, { v -> MusicPlayer.setSkipSilence(v) }) },
-                )
-                ListItem(headlineContent = { Text("Show lyrics first") }, supportingContent = { Text("Now Playing opens on the lyrics") }, trailingContent = { Switch(data.lyricsFirst, { v -> store.edit { it.copy(lyricsFirst = v) } }) })
-                ListItem(headlineContent = { Text("Pause listening history") }, trailingContent = { Switch(data.pauseHistory, { v -> store.edit { it.copy(pauseHistory = v) } }) })
-                ListItem(headlineContent = { Text("Check for updates automatically") }, trailingContent = { Switch(data.autoUpdate, { v -> store.edit { it.copy(autoUpdate = v) } }) })
-                ListItem(
-                    headlineContent = { Text("Back up library") },
-                    supportingContent = { Text("Save playlists, likes and history to a file") },
-                    modifier = Modifier.clickable { backup.launch("ViMusic-backup.json") },
-                )
-                ListItem(
-                    headlineContent = { Text("Restore from backup") },
-                    supportingContent = { Text("Adds the backup's playlists, likes and history") },
-                    modifier = Modifier.clickable { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                )
-                ListItem(
-                    headlineContent = { Text("Check for updates") },
-                    supportingContent = { Text("Installed: ${updater.currentVersion}") },
-                    modifier = Modifier.clickable { updater.manual = true; scope.launch { updater.check() } },
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
 }
 
 @Composable

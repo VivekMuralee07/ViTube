@@ -113,74 +113,9 @@ fun Header(title: String, actions: @Composable () -> Unit = {}) {
     }
 }
 
-// ───────── Home ─────────
-@Composable
-fun HomeScreen(nav: (String) -> Unit) {
-    val data by store.state.collectAsStateWithLifecycle()
-    val trending by Music.trending.collectAsStateWithLifecycle()
-    val recs by Music.recommended.collectAsStateWithLifecycle()
-    val loading by Music.loading.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { Music.loadTrending() }
-    LaunchedEffect(data.history.size, trending) { Music.loadRecommendations(data.history) }
-
-    if (data.offlineMode) { OfflineHome(nav); return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
-                    Text("♪", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-                Text("ViMusic", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 10.dp).weight(1f))
-                IconButton(onClick = { nav("search") }) { Icon(Icons.Default.Search, "Search") }
-                IconButton(onClick = { UiEvents.openSettings() }) { Icon(Icons.Default.Settings, "Settings") }
-            }
-        }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(GENRES) { g -> FilterChip(selected = false, onClick = { nav("search?q=${android.net.Uri.encode("$g songs")}") }, label = { Text(g) }, shape = RoundedCornerShape(10.dp)) }
-            }
-        }
-        // Quick picks: rows of 4 songs, swipe sideways
-        item {
-            SectionTitle("Quick picks", if (recs.isNotEmpty()) "Play all" to { playFrom(recs, 0, "Quick picks") } else null)
-            if (loading && recs.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-            if (recs.isNotEmpty()) {
-                val columns = recs.take(24).chunked(4)
-                LazyRow(contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    items(columns.size) { c ->
-                        Column(Modifier.width(320.dp)) {
-                            columns[c].forEach { s -> SongRow(s, onClick = { playFrom(recs, recs.indexOf(s), "Quick picks") }) }
-                        }
-                    }
-                }
-            } else if (!loading) Text(
-                "Play a few songs and your picks appear here.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            if (recs.isNotEmpty()) TextButton(onClick = { scope.launch { Music.loadRecommendations(data.history, force = true) } }, modifier = Modifier.padding(start = 8.dp)) {
-                Icon(Icons.Default.Refresh, null); Text(" New picks")
-            }
-        }
-        item { Shelf("Listen again", data.history.take(20)) { i -> playFrom(data.history, i, "Listen again") } }
-        val top = store.topSongs(data)
-        if (top.size >= 3) item { Shelf("Your top songs", top, "Play all" to { playFrom(top, 0, "Your top songs") }) { i -> playFrom(top, i, "Your top songs") } }
-        if (data.playlists.isNotEmpty()) item {
-            SectionTitle("Your playlists", "See all" to { nav("library") })
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(data.playlists, key = { it.id }) { p -> PlaylistTile(p.name, "${p.songs.size} songs", p.songs.firstOrNull()) { nav("playlist/${p.id}") } }
-            }
-        }
-        item { SectionTitle("Trending now", trending?.let { t -> "Play all" to { playFrom(t, 0, "Trending now") } }) }
-        val t = trending
-        if (t == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
-        else itemsIndexed(t.take(50), key = { _, s -> "t" + s.id }) { i, s -> SongRow(s, onClick = { playFrom(t, i, "Trending now") }, number = i + 1) }
-    }
-}
-
 /** Home while offline: your downloads and the playlists that have downloaded songs. */
 @Composable
-private fun OfflineHome(nav: (String) -> Unit) {
+internal fun OfflineHome(nav: (String) -> Unit) {
     val data by store.state.collectAsStateWithLifecycle()
     val songs = data.downloads.map { it.song }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -199,7 +134,7 @@ private fun OfflineHome(nav: (String) -> Unit) {
         if (lists.isNotEmpty()) item {
             SectionTitle("Playlists")
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(lists, key = { it.id }) { p -> PlaylistTile(p.name, "${p.songs.count { s -> store.isDownloaded(s.id, data) }} downloaded", p.songs.firstOrNull()) { nav("playlist/${p.id}") } }
+                items(lists, key = { it.id }) { p -> PlaylistTile(p.name, "${p.songs.count { s -> store.isDownloaded(s.id, data) }} downloaded", p.songs) { nav("playlist/${p.id}") } }
             }
         }
         item { SectionTitle("Downloads", if (songs.isNotEmpty()) "Shuffle" to { playFrom(songs.shuffled(), 0, "Downloads") } else null) }
@@ -208,14 +143,23 @@ private fun OfflineHome(nav: (String) -> Unit) {
     }
 }
 
+/** "Now playing" card at the top of Search while music plays. */
 @Composable
-fun PlaylistTile(name: String, subtitle: String, cover: Video?, onClick: () -> Unit) {
-    Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
-            if (cover != null) Artwork(cover, Modifier.fillMaxSize(), corner = 10.dp) else Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(48.dp), tint = Color.White)
+private fun NowPlayingCard() {
+    val st by MusicPlayer.state.collectAsStateWithLifecycle()
+    val song = st.current ?: return
+    val art by rememberArtColor(song)
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainerHigh, art, 0.3f))
+            .clickable { UiEvents.openNowPlaying() }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkWithBars(song, true, Modifier.size(44.dp), corner = 10.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -300,6 +244,7 @@ fun SearchScreen(initial: String, back: () -> Unit, go: (String) -> Unit = {}) {
         }
         if (typing) {
             val hist = data.searches.filter { text.isBlank() || it.startsWith(text, true) }.take(8)
+            NowPlayingCard()
             LazyColumn {
                 items(hist, key = { "h$it" }) { s ->
                     ListItem(
@@ -347,70 +292,6 @@ fun SearchScreen(initial: String, back: () -> Unit, go: (String) -> Unit = {}) {
     }
 }
 
-// ───────── Library ─────────
-@Composable
-fun LibraryScreen(nav: (String) -> Unit) {
-    val data by store.state.collectAsStateWithLifecycle()
-    val dl by AudioDownloads.progress.collectAsStateWithLifecycle()
-    var creating by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Header("Library") {
-                IconButton(onClick = { importing = true }) { Icon(Icons.Default.Link, "Import playlist from a link") }
-                IconButton(onClick = { creating = true }) { Icon(Icons.Default.Add, "New playlist") }
-                IconButton(onClick = { UiEvents.openSettings() }) { Icon(Icons.Default.Settings, "Settings") }
-            }
-        }
-        item { LibraryEntry(Icons.Default.Favorite, "Liked songs", "${data.liked.size} songs") { nav("list/liked") } }
-        item { LibraryEntry(Icons.Default.DownloadDone, "Downloads", "${data.downloads.size} songs" + if (dl.isNotEmpty()) " · ${dl.size} downloading" else "") { nav("list/downloads") } }
-        item { LibraryEntry(Icons.Default.History, "History", "${data.history.size} songs") { nav("list/history") } }
-        item {
-            ListItem(
-                headlineContent = { Text("Offline mode") },
-                supportingContent = { Text(if (data.offlineMode) "Only downloaded songs are shown and played" else "Show only downloaded songs, for flights or poor signal") },
-                leadingContent = { Icon(Icons.Default.CloudOff, null) },
-                trailingContent = { androidx.compose.material3.Switch(data.offlineMode, { v -> store.edit { it.copy(offlineMode = v) }; UiEvents.message(if (v) "Offline mode on" else "Offline mode off") }) },
-            )
-        }
-        item { SectionTitle("Made for you") }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { val l = store.monthTop(data); PlaylistTile("Most played this month", "${l.size} songs", l.firstOrNull()) { nav("list/month") } }
-                item { val l = store.topSongs(data, 100); PlaylistTile("Most played", "${l.size} songs", l.firstOrNull()) { nav("list/top") } }
-                item { val l = store.forgottenFavourites(data); PlaylistTile("Forgotten favourites", "${l.size} songs", l.firstOrNull()) { nav("list/forgotten") } }
-            }
-        }
-        item { SectionTitle("Playlists", "New" to { creating = true }) }
-        if (data.playlists.isEmpty()) item { EmptyMessage("No playlists yet", "Create one with +, import one with 🔗, or add songs with ⋮ → Add to playlist.") }
-        items(data.playlists, key = { it.id }) { p ->
-            Row(Modifier.fillMaxWidth().clickable { nav("playlist/${p.id}") }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
-                    p.songs.firstOrNull()?.let { Artwork(it, Modifier.fillMaxSize()) } ?: Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White)
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Playlist · ${p.songs.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { if (p.songs.isNotEmpty()) playFrom(p.songs, 0, p.name) }) { Icon(Icons.Default.PlayArrow, "Play") }
-            }
-        }
-    }
-    if (creating) NameDialog("New playlist", "", "Create", { creating = false }) { name -> store.createPlaylist(name); UiEvents.message("Playlist created") }
-    if (importing) ImportDialog { importing = false }
-}
-
-@Composable
-private fun LibraryEntry(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White) }
-        Column(Modifier.padding(horizontal = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
 @Composable
 fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
@@ -424,7 +305,7 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
 }
 
 @Composable
-private fun ImportDialog(onDismiss: () -> Unit) {
+internal fun ImportDialog(onDismiss: () -> Unit) {
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }

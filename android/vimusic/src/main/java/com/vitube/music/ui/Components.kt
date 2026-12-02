@@ -119,7 +119,7 @@ fun SongRow(
                 modifier = Modifier.width(28.dp),
             )
         }
-        Artwork(song, Modifier.size(52.dp))
+        ArtworkWithBars(song, playing, Modifier.size(52.dp), corner = 10.dp)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
                 song.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -247,13 +247,7 @@ fun SectionTitle(title: String, action: Pair<String, () -> Unit>? = null) {
 }
 
 @Composable
-fun EmptyMessage(title: String, text: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Outlined.MusicNote, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-        if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-    }
-}
+fun EmptyMessage(title: String, text: String? = null, action: Pair<String, () -> Unit>? = null) = EmptyState(Icons.Outlined.MusicNote, title, text, action)
 
 fun share(context: Context, song: Video) {
     val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
