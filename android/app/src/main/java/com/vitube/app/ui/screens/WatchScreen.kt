@@ -753,8 +753,9 @@ private fun CommentsSheet(videoId: String) {
                     val rs = replies[c.id]
                     if (rs != null) rs.forEach { r -> CommentItem(r, true) }
                     else if (c.replyCount > 0 && c.repliesPage != null) {
+                        val page = c.repliesPage!!
                         TextButton(onClick = {
-                            scope.launch { runCatching { YouTube.replies(videoId, c.repliesPage) }.onSuccess { replies[c.id] = it.items } }
+                            scope.launch { runCatching { YouTube.replies(videoId, page) }.onSuccess { replies[c.id] = it.items } }
                         }, modifier = Modifier.padding(start = 60.dp)) { Text("${c.replyCount} ${if (c.replyCount == 1) "reply" else "replies"}") }
                     }
                 }
