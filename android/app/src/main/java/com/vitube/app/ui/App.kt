@@ -57,6 +57,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +109,8 @@ class Nav(private val nav: NavHostController) {
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 val LocalSnackbar = staticCompositionLocalOf<(String) -> Unit> { {} }
 val LocalPip = androidx.compose.runtime.compositionLocalOf { false }
+/** False while the user is scrolling: the top and bottom bars slide away for a full-screen view. */
+val LocalBarsVisible = androidx.compose.runtime.compositionLocalOf { true }
 
 /** Emitted when the Home tab is tapped while Home is already showing. */
 val homeReselect = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -136,6 +139,24 @@ fun ViTubeAppUi(inPip: Boolean) {
     val route = backStack?.destination?.route
     val onWatch = route == "watch"
 
+    // Full screen while scrolling: hide the bars on scroll, bring them back once scrolling stops.
+    var barsVisible by remember { mutableStateOf(true) }
+    var lastScroll by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val hideEnabled by androidx.compose.runtime.rememberUpdatedState(route != "shorts" && !onWatch)
+    val scrollHider = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (hideEnabled && kotlin.math.abs(available.y) > 1f && kotlin.math.abs(available.y) > kotlin.math.abs(available.x)) {
+                    barsVisible = false
+                    lastScroll = android.os.SystemClock.uptimeMillis()
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(lastScroll) { if (lastScroll > 0) { delay(650); barsVisible = true } }
+    LaunchedEffect(route) { barsVisible = true }
+
     LaunchedEffect(Unit) { PlayerManager.messages.collect { showSnack(it) } }
     LaunchedEffect(Unit) { deepLinks.collect { link -> openLink(link, nav) } }
     LaunchedEffect(Unit) {
@@ -146,13 +167,17 @@ fun ViTubeAppUi(inPip: Boolean) {
     val subsCount = libState.subscriptions.size
     LaunchedEffect(subsCount) { delay(1500); com.vitube.app.data.SubscriptionHydrator.run(com.vitube.app.ViTubeApp.instance.library) }
 
-    CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip) {
+    CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip, LocalBarsVisible provides barsVisible) {
         UpdateDialog()
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHost) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (!onWatch && !inPip) Column {
+                if (!onWatch && !inPip) androidx.compose.animation.AnimatedVisibility(
+                    barsVisible,
+                    enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
+                    exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
+                ) { Column {
                     if (route != "shorts") MiniPlayer(onExpand = { nav.watch() })
                     NavigationBar {
                         TABS.forEach { t ->
@@ -175,10 +200,10 @@ fun ViTubeAppUi(inPip: Boolean) {
                             )
                         }
                     }
-                }
+                } }
             },
         ) { padding ->
-            NavHost(navController, startDestination = "home", modifier = Modifier.padding(padding)) {
+            NavHost(navController, startDestination = "home", modifier = Modifier.padding(padding).nestedScroll(scrollHider)) {
                 composable("home") { HomeScreen() }
                 composable("subscriptions") { SubscriptionsScreen() }
                 composable("explore") { ExploreScreen() }
@@ -195,6 +220,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("channels") { ChannelsScreen() }
                 composable("settings") { SettingsScreen() }
                 composable("import") { ImportScreen() }
+                composable("notifications") { com.vitube.app.ui.screens.NotificationsScreen() }
             }
         }
     }

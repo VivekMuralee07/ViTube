@@ -75,16 +75,14 @@ class AudioDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val song = runCatching { json.decodeFromString(Video.serializer(), inputData.getString("song")!!) }.getOrNull() ?: return@withContext Result.failure()
         AudioDownloads.ensureChannel(applicationContext)
         val dir = File(applicationContext.filesDir, "music").apply { mkdirs() }
-        val dest = File(dir, "${song.id}.m4a")
         val tmp = File(dir, "${song.id}.part")
         try {
             foreground(song, 0f)
             val info = YouTube.stream(song.id, force = true)
-            val high = MusicApp.instance.store.data.highQuality
-            val audio = info.audioStreams
-                .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == MediaFormat.M4A && (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL) }
-                .sortedByDescending { it.averageBitrate }
-                .let { if (high) it.firstOrNull() else it.lastOrNull() } ?: error("No audio stream")
+            // Always the best quality available (Opus ~160 kbps or AAC 128 kbps).
+            val audio = com.vitube.app.player.DashBuilder.bestAudio(info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP })
+                ?: error("No audio stream")
+            val dest = File(dir, "${song.id}." + (if (audio.format == MediaFormat.WEBMA_OPUS) "webm" else "m4a"))
             val total = Uri.parse(audio.content).getQueryParameter("clen")?.toLongOrNull()
             tmp.outputStream().use { out ->
                 if (total == null) {

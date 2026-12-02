@@ -183,6 +183,13 @@ object PlayerManager {
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            // Start playing after 0.75 s of buffer (default 2.5 s) so videos and Shorts start almost at once.
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 750, 2_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            )
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -240,9 +247,16 @@ object PlayerManager {
         }
         saveProgress()
         retries = 0
+        // Shorts: cut the previous one off right away (its thumbnail shows until the new one starts).
+        if (asShort) player.stop()
         val idx = queue.indexOfFirst { it.id == video.id }
         _now.value = NowPlaying(video, queue = queue, queueTitle = queueTitle, queueIndex = idx, asShort = asShort, audioOnly = audioOnly)
         load(video, startMs)
+    }
+
+    /** Fetches stream details in the background so these videos start without waiting (used by Shorts). */
+    fun prefetch(videos: List<Video>) {
+        scope.launch { videos.forEach { v -> runCatching { YouTube.stream(v.id) } } }
     }
 
     /** Plays a downloaded file — no network needed. */

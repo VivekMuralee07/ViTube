@@ -96,6 +96,8 @@ object MusicPlayer {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // Always the best audio quality: never step down to a lower bitrate.
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setForceHighestSupportedBitrate(true).build()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) onSongEnded()
@@ -317,12 +319,13 @@ object MusicPlayer {
     private fun audioSource(info: org.schabi.newpipe.extractor.stream.StreamInfo, item: MediaItem.Builder): MediaSource? {
         val ds = YouTubeDataSource.factory()
         // DASH (seeks instantly) with the audio track only…
-        DashBuilder.build(info, Codec.AUTO, audioOnly = true)?.let { xml ->
+        DashBuilder.build(info, Codec.AUTO, audioOnly = true, bestAudioOnly = true)?.let { xml ->
             val manifest = DashManifestParser().parse(Uri.parse("https://vimusic.local/${info.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
             return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
         }
         // …or the audio file directly.
-        val audio = DashBuilder.pickAudio(info) ?: return null
+        val audio = DashBuilder.bestAudio(info.audioStreams.filter { it.isUrl && it.deliveryMethod == org.schabi.newpipe.extractor.stream.DeliveryMethod.PROGRESSIVE_HTTP })
+            ?: return null
         return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(audio.content).build())
     }
 

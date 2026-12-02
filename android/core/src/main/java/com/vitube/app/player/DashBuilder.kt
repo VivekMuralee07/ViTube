@@ -78,13 +78,20 @@ object DashBuilder {
         .sortedWith(compareByDescending<AudioStream> { it.format == MediaFormat.M4A }.thenByDescending { it.averageBitrate })
         .firstOrNull()
 
-    fun build(info: StreamInfo, codec: Codec, audioOnly: Boolean, maxQuality: Int = Int.MAX_VALUE): String? {
+    /** The highest-bitrate audio of the original track (usually Opus ~160 kbps, else AAC 128 kbps). */
+    fun bestAudio(streams: List<AudioStream>): AudioStream? = streams
+        .filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
+        .ifEmpty { streams }
+        .maxWithOrNull(compareBy<AudioStream>({ if (it.averageBitrate > 0) it.averageBitrate else it.bitrate }, { it.format == MediaFormat.WEBMA_OPUS }))
+
+    /** [bestAudioOnly]: put just the single best audio stream in the manifest (ViMusic: always top quality, no switching down). */
+    fun build(info: StreamInfo, codec: Codec, audioOnly: Boolean, maxQuality: Int = Int.MAX_VALUE, bestAudioOnly: Boolean = false): String? {
         val enhanced = if (maxQuality == ENHANCED_1080 && !audioOnly) enhanced1080(info) else null
         val videos = if (audioOnly) emptyList() else if (enhanced != null) listOf(enhanced) else byCodec(info.videoOnlyStreams.filter { it.usable() }, codec).let { list ->
             // Keep only qualities up to the selected one (or the lowest if none qualifies).
             list.filter { it.shortSide <= maxQuality }.ifEmpty { list.filter { it.shortSide == list.minOf { s -> s.shortSide } } }
         }
-        val audios = info.audioStreams.filter { it.usable() }
+        val audios = info.audioStreams.filter { it.usable() }.let { if (bestAudioOnly) listOfNotNull(bestAudio(it)) else it }
         if (audios.isEmpty() || (!audioOnly && videos.isEmpty())) return null
 
         val duration = info.duration.coerceAtLeast(1)
