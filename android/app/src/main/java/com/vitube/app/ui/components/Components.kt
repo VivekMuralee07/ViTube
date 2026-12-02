@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
@@ -219,6 +220,11 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             extra.forEach { a -> DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { Icon(a.icon, null) }, onClick = { open = false; a.action() }) }
+            DropdownMenuItem(
+                text = { Text("Play as music (ViMusic)") },
+                leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
+                onClick = { open = false; com.vitube.app.ui.ViMusic.play(context, listOf(video), 0, video.title) },
+            )
             val inWl = app.library.inWatchLater(video.id)
             DropdownMenuItem(
                 text = { Text(if (inWl) "Remove from Watch later" else "Save to Watch later") },

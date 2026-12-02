@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Bedtime
@@ -243,11 +244,6 @@ private fun PlayerSurface(modifier: Modifier, showControls: Boolean, onFullscree
             onRelease = { it.player = null },
         )
 
-        // Audio-only (Music): show the artwork instead of a black screen.
-        now?.takeIf { it.audioOnly }?.let { cur ->
-            com.vitube.app.ui.components.VideoThumbImage(cur.video, Modifier.fillMaxSize())
-        }
-
         hint?.let { h ->
             Text(
                 h, color = Color.White, style = MaterialTheme.typography.titleMedium,
@@ -408,6 +404,26 @@ private fun WatchDetails(onQuality: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                     )
                     Icon(Icons.Default.ExpandMore, "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        val isMusic = info?.category.equals("Music", true) || v.channelName.endsWith(" - Topic")
+        if (isMusic) item {
+            var dismissed by remember(v.id) { mutableStateOf(false) }
+            if (!dismissed) Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text("This is a song. Play it as video or as music?", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                    TextButton(onClick = { dismissed = true }) { Text("Video") }
+                    TextButton(onClick = {
+                        val queue = cur.queue.ifEmpty { listOf(v) }
+                        if (com.vitube.app.ui.ViMusic.play(context, queue, queue.indexOfFirst { it.id == v.id }.coerceAtLeast(0), cur.queueTitle ?: v.title)) {
+                            PlayerManager.player.pause()
+                        }
+                    }) { Text("Music") }
                 }
             }
         }

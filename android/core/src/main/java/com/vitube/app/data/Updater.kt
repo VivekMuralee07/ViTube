@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import com.vitube.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +23,17 @@ import java.io.File
  * `android-latest` release as `ViTube-1.0.<build>.apk`; the build number is also the app's
  * versionCode, so comparing the two tells us whether an update exists.
  */
-class Updater(private val context: Context, private val client: OkHttpClient) {
+class Updater(
+    private val context: Context,
+    private val client: OkHttpClient,
+    /** File name prefix of this app's APK in the release, e.g. "ViTube" or "ViMusic". */
+    private val assetPrefix: String = "ViTube",
+) {
+    @Suppress("DEPRECATION")
+    private val packageInfo by lazy { context.packageManager.getPackageInfo(context.packageName, 0) }
+    private val versionCode: Int get() = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode.toInt() else packageInfo.versionCode
+    private val versionName: String get() = packageInfo.versionName ?: "?"
+
 
     @Serializable
     private data class Release(val body: String? = null, val assets: List<Asset> = emptyList())
@@ -47,10 +56,13 @@ class Updater(private val context: Context, private val client: OkHttpClient) {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
+    /** "ViTube-1.0.12.apk" → versionName "1.0.12", versionCode 12 */
+    private val apkName = Regex(Regex.escape(assetPrefix) + """-(\d+\.\d+\.(\d+))\.apk""")
+
     /** True when the user asked for the check (then "up to date" / errors are shown too). */
     var manual = false
 
-    val currentVersion get() = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+    val currentVersion get() = "${versionName} (build ${versionCode})"
 
     suspend fun check(): State = withContext(Dispatchers.IO) {
         _state.value = State.Checking
@@ -61,11 +73,11 @@ class Updater(private val context: Context, private val client: OkHttpClient) {
                 json.decodeFromString<Release>(res.body.string())
             }
             val newest = release.assets.mapNotNull { a ->
-                APK_NAME.matchEntire(a.name)?.let { m -> Update(m.groupValues[2].toInt(), m.groupValues[1], a.browser_download_url, a.size, release.body.orEmpty()) }
+                apkName.matchEntire(a.name)?.let { m -> Update(m.groupValues[2].toInt(), m.groupValues[1], a.browser_download_url, a.size, release.body.orEmpty()) }
             }.maxByOrNull { it.versionCode }
             when {
                 newest == null -> State.Failed("No app download found in the latest release")
-                newest.versionCode > BuildConfig.VERSION_CODE -> State.Available(newest)
+                newest.versionCode > versionCode -> State.Available(newest)
                 else -> State.UpToDate
             }
         } catch (e: Exception) {
@@ -79,11 +91,11 @@ class Updater(private val context: Context, private val client: OkHttpClient) {
     suspend fun download(update: Update) = withContext(Dispatchers.IO) {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         dir.listFiles { f -> f.name.endsWith(".apk") }?.forEach { it.delete() }
-        val file = File(dir, "ViTube-${update.versionName}.apk")
+        val file = File(dir, "$assetPrefix-${update.versionName}.apk")
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val id = dm.enqueue(
             DownloadManager.Request(Uri.parse(update.url))
-                .setTitle("ViTube ${update.versionName}")
+                .setTitle("$assetPrefix ${update.versionName}")
                 .setDescription("Downloading update")
                 .setMimeType(APK_MIME)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
@@ -142,7 +154,6 @@ class Updater(private val context: Context, private val client: OkHttpClient) {
         const val RELEASE_API = "https://api.github.com/repos/$REPO/releases/tags/android-latest"
         const val RELEASES_PAGE = "https://github.com/$REPO/releases/tag/android-latest"
         private const val APK_MIME = "application/vnd.android.package-archive"
-        /** "ViTube-1.0.12.apk" → versionName "1.0.12", versionCode 12 */
-        private val APK_NAME = Regex("""ViTube-(\d+\.\d+\.(\d+))\.apk""")
+
     }
 }

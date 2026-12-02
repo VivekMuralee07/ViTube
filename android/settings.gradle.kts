@@ -17,7 +17,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ViTube"
-include(":app")
+include(":core", ":app", ":vimusic")
 
 // Build against a local NewPipeExtractor checkout instead of JitPack:
 //   ./gradlew assembleDebug -PlocalExtractor=../../NewPipeExtractor
