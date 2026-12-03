@@ -145,22 +145,21 @@ fun ViTubeAppUi(inPip: Boolean) {
     val route = backStack?.destination?.route
     val onWatch = route == "watch"
 
-    // Full screen while scrolling: hide the bars on scroll, bring them back once scrolling stops.
+    // Full screen while scrolling: scrolling down hides the bars, and they stay hidden (even after
+    // scrolling stops) until you scroll back up.
     var barsVisible by remember { mutableStateOf(true) }
-    var lastScroll by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val hideEnabled by androidx.compose.runtime.rememberUpdatedState(route != "shorts" && !onWatch)
     val scrollHider = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
                 if (hideEnabled && kotlin.math.abs(available.y) > 1f && kotlin.math.abs(available.y) > kotlin.math.abs(available.x)) {
-                    barsVisible = false
-                    lastScroll = android.os.SystemClock.uptimeMillis()
+                    // available.y < 0: content moves up (scrolling down the page).
+                    barsVisible = available.y > 0
                 }
                 return androidx.compose.ui.geometry.Offset.Zero
             }
         }
     }
-    LaunchedEffect(lastScroll) { if (lastScroll > 0) { delay(650); barsVisible = true } }
     LaunchedEffect(route) { barsVisible = true }
 
     // Mini player style: a floating video window (drag it anywhere) or the classic bar above the tabs.
