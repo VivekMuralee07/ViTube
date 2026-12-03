@@ -103,7 +103,9 @@ fun HomeScreen() {
     val subs by TvFeed.subscriptions.collectAsState()
     val charts by TvFeed.charts.collectAsState()
     val loading by TvFeed.loading.collectAsState()
+    val because by TvFeed.becauseRows.collectAsState()
     val recentKey = data.history.take(6).joinToString { it.video.id } + "|" + data.subscriptions.size
+    // Every time Home opens (and after watching something new) the picks are re-mixed.
     LaunchedEffect(recentKey) { TvFeed.load() }
     val cw = remember(data.history, data.progress) { store.continueWatching(data) }
     val firstRow = when {
@@ -137,11 +139,18 @@ fun HomeScreen() {
             VideoRowSection("Continue watching", cw.map { it.first }, progress = { v -> store.progressRatio(v.id) }, firstFocus = if (firstRow == "cw") focus else null) { _, v -> nav.play(v) }
         }
         if (recs.isNotEmpty()) item {
-            VideoRowSection("Based on your recent watching", recs.take(30), firstFocus = if (firstRow == "recs") focus else null) { i, _ -> nav.play(recs[i], recs) }
+            VideoRowSection("Mix for you", recs.take(30), firstFocus = if (firstRow == "recs") focus else null) { i, _ -> nav.play(recs[i], recs) }
+        }
+        because.firstOrNull()?.let { (title, videos) ->
+            item(key = "because0") { VideoRowSection("Because you watched “${title.take(45)}”", videos) { i, _ -> nav.play(videos[i], videos) } }
         }
         val s = subs.orEmpty()
         if (s.isNotEmpty()) item {
             VideoRowSection("From your subscriptions", s.take(30), firstFocus = if (firstRow == "subs") focus else null) { i, _ -> nav.play(s[i], s) }
+        }
+        // More "because you watched" rows further down, between the others.
+        because.drop(1).forEachIndexed { bi, (title, videos) ->
+            item(key = "because${bi + 1}") { VideoRowSection("Because you watched “${title.take(45)}”", videos) { i, _ -> nav.play(videos[i], videos) } }
         }
         charts.forEachIndexed { ci, (title, videos) ->
             item(key = "chart$title") {
@@ -385,7 +394,7 @@ private fun SettingRow(title: String, value: String, focusRequester: FocusReques
     Row(
         Modifier.fillMaxWidth().optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(18.dp)).background(if (focused) Color.White else MaterialTheme.colorScheme.surfaceContainer)
-            .clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 18.dp),
+            .remoteClick(onClick).padding(horizontal = 24.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

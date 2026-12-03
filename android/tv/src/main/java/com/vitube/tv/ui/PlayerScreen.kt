@@ -134,18 +134,29 @@ fun PlayerScreen(onExit: () -> Unit) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                PlayerView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    useController = false
-                    isFocusable = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    keepScreenOn = true
-                    player = TvPlayer.player
+                // The player view; if this TV can't create it, a plain video surface is used instead.
+                runCatching {
+                    PlayerView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        useController = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        keepScreenOn = true
+                        player = TvPlayer.player
+                    } as android.view.View
+                }.getOrElse {
+                    android.view.SurfaceView(ctx).apply {
+                        isFocusable = false
+                        keepScreenOn = true
+                        TvPlayer.player.setVideoSurfaceView(this)
+                    }
                 }
             },
-            update = { if (it.player !== TvPlayer.player) it.player = TvPlayer.player },
-            onRelease = { it.player = null },
+            update = { v -> if (v is PlayerView && v.player !== TvPlayer.player) v.player = TvPlayer.player },
+            onRelease = { v -> if (v is PlayerView) v.player = null else if (v is android.view.SurfaceView) TvPlayer.player.clearVideoSurfaceView(v) },
         )
         val cur = now
         if (cur?.loading == true) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)

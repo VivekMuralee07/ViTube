@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,6 +79,9 @@ class TvNav(private val stack: MutableList<Overlay>, val message: (String) -> Un
 
 val LocalTvNav = staticCompositionLocalOf<TvNav> { error("no nav") }
 
+/** Open screens, kept outside the activity so a TV display-mode change can't lose them. */
+private object NavState { val stack = mutableStateListOf<Overlay>() }
+
 /** Videos opened from other apps (YouTube links). */
 val openVideo = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
 
@@ -89,7 +93,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 fun TvUi() {
     TvTheme {
-        val stack = remember { mutableStateListOf<Overlay>() }
+        val stack = NavState.stack
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val show: (String) -> Unit = { m -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(m) } }
@@ -127,6 +131,7 @@ fun TvUi() {
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
                 UpdateDialog()
+                CrashReport()
             }
         }
     }
@@ -158,13 +163,33 @@ private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, onClick: () -
         Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if (focused) Color.White else if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+            .remoteClick(onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF111111) else if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
         Icon(t.icon, t.label, tint = c, modifier = Modifier.size(26.dp))
         if (expanded) Text("   " + t.label, color = c, style = MaterialTheme.typography.titleMedium, maxLines = 1)
     }
+}
+
+/** Shows what went wrong if the app closed unexpectedly last time (take a photo and send it). */
+@Composable
+private fun CrashReport() {
+    val file = remember { java.io.File(TvApp.instance.filesDir, "last_crash.txt") }
+    var text by remember { mutableStateOf(runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()) }
+    val t = text ?: return
+    val close = { runCatching { file.delete() }; text = null }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("ViTube TV closed unexpectedly last time") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text("Please take a photo of this and send it, so it can be fixed:", style = MaterialTheme.typography.bodyMedium)
+                Text(t.lines().take(18).joinToString("\n"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { afterKey(close) }) { Text("OK") } },
+    )
 }
 
 @Composable
@@ -180,30 +205,30 @@ private fun UpdateDialog() {
             text = { Text("You have ${updater.currentVersion}. Your library stays.") },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { TvApp.instance.store.edit { it.copy(skippedUpdate = s.update.versionCode) }; close() }) { Text("Skip this version") }
-                    TextButton(onClick = close) { Text("Later") }
-                    TextButton(onClick = { scope.launch { updater.download(s.update) } }) { Text("Update now") }
+                    TextButton(onClick = { afterKey { TvApp.instance.store.edit { it.copy(skippedUpdate = s.update.versionCode) }; close() } }) { Text("Skip this version") }
+                    TextButton(onClick = { afterKey(close) }) { Text("Later") }
+                    TextButton(onClick = { afterKey { scope.launch { updater.download(s.update) } } }) { Text("Update now") }
                 }
             },
         )
         is Updater.State.Downloading -> AlertDialog(
             onDismissRequest = {}, title = { Text("Downloading ${s.update.versionName}") },
             text = { LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = { TextButton(onClick = close) { Text("Hide") } },
+            confirmButton = { TextButton(onClick = { afterKey(close) }) { Text("Hide") } },
         )
         is Updater.State.ReadyToInstall -> AlertDialog(
             onDismissRequest = close, title = { Text("Ready to install") },
             text = { Text("Choose Install. If the TV asks, allow ViTube TV to install apps, then choose Install again.") },
-            confirmButton = { TextButton(onClick = { updater.install(s.file) }) { Text("Install") } },
-            dismissButton = { TextButton(onClick = close) { Text("Later") } },
+            confirmButton = { TextButton(onClick = { afterKey { updater.install(s.file) } }) { Text("Install") } },
+            dismissButton = { TextButton(onClick = { afterKey(close) }) { Text("Later") } },
         )
         is Updater.State.UpToDate -> if (updater.manual) AlertDialog(
             onDismissRequest = close, title = { Text("You're up to date") }, text = { Text("ViTube TV ${updater.currentVersion} is the latest version.") },
-            confirmButton = { TextButton(onClick = close) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { afterKey(close) }) { Text("OK") } },
         )
         is Updater.State.Failed -> if (updater.manual) AlertDialog(
             onDismissRequest = close, title = { Text("Update check failed") }, text = { Text(s.message) },
-            confirmButton = { TextButton(onClick = close) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { afterKey(close) }) { Text("OK") } },
         )
         else -> {}
     }

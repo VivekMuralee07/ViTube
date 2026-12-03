@@ -25,7 +25,6 @@ object TvFeed {
     val loading: StateFlow<Boolean> = _loading
     private val lock = Mutex()
     private val related = HashMap<String, List<Video>>()
-    private var recKey = ""
     private var subsKey = ""
     private var subsAt = 0L
 
@@ -41,12 +40,29 @@ object TvFeed {
         } finally { _loading.value = false }
     }
 
+    /** "Because you watched …" rows: (seed video title, related videos). */
+    val becauseRows = MutableStateFlow<List<Pair<String, List<Video>>>>(emptyList())
+    private var mixedAt = 0L
+    private var historyKey = ""
+
+    /**
+     * Random picks based on what you watch: a few recent videos plus random older ones from your
+     * history are used as seeds; their related videos are shuffled into "Mix for you", and each
+     * seed also gets its own "Because you watched" row. Re-mixed whenever you come back to Home
+     * (at most every 2 minutes) or when you've watched something new.
+     */
     private suspend fun loadRecs(force: Boolean) {
         val d = TvApp.instance.store.data
-        val seeds = d.history.map { it.video }.filterNot { it.isShort || it.isLive }.distinctBy { it.id }.take(6)
-        val k = seeds.joinToString { it.id }
-        if (seeds.isEmpty()) { recommended.value = emptyList(); return }
-        if (!force && k == recKey && recommended.value.isNotEmpty()) return
+        val watchedVideos = d.history.map { it.video }.filterNot { it.isShort || it.isLive }.distinctBy { it.id }
+        if (watchedVideos.isEmpty()) { recommended.value = emptyList(); becauseRows.value = emptyList(); return }
+        val hk = watchedVideos.take(3).joinToString { it.id }
+        val fresh = hk != historyKey
+        if (!force && !fresh && recommended.value.isNotEmpty() && System.currentTimeMillis() - mixedAt < 2 * 60_000) return
+        val rnd = kotlin.random.Random(System.nanoTime())
+        // 3 of your latest 5 + 4 random ones from the last 80 you watched.
+        val recent = watchedVideos.take(5).shuffled(rnd).take(3)
+        val older = watchedVideos.drop(5).take(80).shuffled(rnd).take(4)
+        val seeds = (recent + older).distinctBy { it.id }
         val sem = Semaphore(4)
         val lists = coroutineScope {
             seeds.map { s ->
@@ -58,12 +74,20 @@ object TvFeed {
             }.map { it.await() }
         }
         val watched = d.history.map { it.video.id }.toSet()
-        val cleaned = lists.map { l -> l.filter { !it.isShort && !it.isLive && it.id !in watched && (it.duration == 0L || it.duration > 60) } }
+        fun clean(l: List<Video>) = l.filter { !it.isShort && !it.isLive && it.id !in watched && (it.duration == 0L || it.duration > 60) }
+        val cleaned = lists.map { clean(it).shuffled(rnd) }
+        // Mix: take from each seed in turn (in random order), then shuffle lightly.
         val out = mutableListOf<Video>()
         var i = 0
-        while (cleaned.any { it.size > i } && out.size < 60) { cleaned.forEach { l -> l.getOrNull(i)?.let { out += it } }; i++ }
-        recommended.value = out.distinctBy { it.id }
-        recKey = k
+        while (cleaned.any { it.size > i } && out.size < 60) { cleaned.shuffled(rnd).forEach { l -> l.getOrNull(i)?.let { out += it } }; i++ }
+        val perChannel = mutableMapOf<String, Int>()
+        recommended.value = out.distinctBy { it.id }.filter { v ->
+            val c = v.channelId.ifBlank { v.channelName }
+            val n = perChannel.getOrDefault(c, 0); perChannel[c] = n + 1; n < 3
+        }
+        becauseRows.value = seeds.zip(cleaned).filter { it.second.size >= 4 }.take(3).map { (seed, vids) -> seed.title to vids.take(20) }
+        historyKey = hk
+        mixedAt = System.currentTimeMillis()
     }
 
     private suspend fun loadSubs(force: Boolean) {

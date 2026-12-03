@@ -53,6 +53,18 @@ import com.vitube.app.ui.components.Fmt
 
 fun Modifier.optionalFocus(fr: FocusRequester?) = if (fr != null) this.focusRequester(fr) else this
 
+private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+/**
+ * Runs a remote click just after the key press has been handled. Opening a screen removes the
+ * card or button that was pressed; doing that while the key event is still being delivered
+ * crashes Compose ("key input node is not active"), so the action waits a moment.
+ */
+fun afterKey(action: () -> Unit) { mainHandler.post(action) }
+
+/** clickable() for the remote: the action runs after the key press (see [afterKey]). */
+fun Modifier.remoteClick(onClick: () -> Unit) = this.clickable { afterKey(onClick) }
+
 /** Sharpest available thumbnail, stepping down when a size doesn't exist. */
 @Composable
 fun Thumb(video: Video, modifier: Modifier) {
@@ -69,7 +81,7 @@ fun VideoCard(video: Video, width: Dp = 300.dp, progress: Float = 0f, focusReque
     val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier.width(width).graphicsLayer { scaleX = scale; scaleY = scale }
-            .optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick),
+            .optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.remoteClick(onClick),
     ) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
@@ -127,7 +139,7 @@ fun TvButton(label: String, icon: ImageVector? = null, selected: Boolean = false
         modifier.graphicsLayer { scaleX = scale; scaleY = scale }.optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(50))
             .background(if (focused) Color.White else if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 12.dp),
+            .remoteClick(onClick).padding(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF111111) else MaterialTheme.colorScheme.onSurface
@@ -142,7 +154,7 @@ fun ChannelBubble(channel: Channel, focusRequester: FocusRequester? = null, onCl
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.1f else 1f, label = "ch")
     Column(
-        Modifier.width(120.dp).graphicsLayer { scaleX = scale; scaleY = scale }.optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick),
+        Modifier.width(120.dp).graphicsLayer { scaleX = scale; scaleY = scale }.optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.remoteClick(onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(

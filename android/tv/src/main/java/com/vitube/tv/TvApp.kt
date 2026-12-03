@@ -28,6 +28,12 @@ class TvApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // If the app ever crashes, keep the details so the next launch can show them.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { java.io.File(filesDir, "last_crash.txt").writeText(android.util.Log.getStackTraceString(e)) }
+            previous?.uncaughtException(thread, e)
+        }
         store = TvStore(this)
         updater = Updater(this, http, "ViTube-TV")
         community = Community(http)
