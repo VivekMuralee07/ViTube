@@ -45,7 +45,8 @@ coil-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
-desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
+# "nio" flavour: also adds newer Java APIs that NewPipe Extractor uses (e.g. URLDecoder.decode(String, Charset), Android 13+) to older Android versions such as many TVs.
+desugar = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugar" }
 junit = { module = "junit:junit", version.ref = "junit" }
 work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }

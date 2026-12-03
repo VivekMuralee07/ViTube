@@ -133,8 +133,9 @@ object TvPlayer {
                 if (d.sponsorBlock) scope.launch { segments = runCatching { app.community.sponsorSegments(full.id, SB_SKIP) }.getOrDefault(emptyList()) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                _now.value = _now.value?.copy(loading = false, error = e.message ?: "Couldn't play this video")
+            } catch (e: Throwable) {
+                // Errors (not just exceptions) end up here too, so a problem shows a message instead of closing the app.
+                _now.value = _now.value?.copy(loading = false, error = "Couldn't play this video: " + (e.message ?: e.javaClass.simpleName))
             }
         }
     }
