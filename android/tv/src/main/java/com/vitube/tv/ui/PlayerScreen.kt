@@ -43,6 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.List
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -103,21 +109,38 @@ fun PlayerScreen(onExit: () -> Unit) {
     }
     BackHandler { if (panel != 0) panel = 0 else { TvPlayer.stop(); onExit() } }
 
+    // Seeking with ◀ ▶: hold to move faster; a preview shows where you'll land; it jumps when you let go.
+    var seekTarget by remember { mutableStateOf<Long?>(null) }
+    var lastSeekKey by remember { mutableLongStateOf(0L) }
     fun poke() { overlay = true; touched = System.currentTimeMillis() }
+    fun commitSeek() { seekTarget?.let { p.seekTo(it) }; seekTarget = null }
+    fun scrub(forward: Boolean, repeat: Int) {
+        val step = when { repeat < 3 -> 10_000L; repeat < 10 -> 30_000L; repeat < 20 -> 60_000L; else -> 120_000L }
+        val max = if (p.duration > 0) p.duration else Long.MAX_VALUE
+        seekTarget = ((seekTarget ?: p.currentPosition) + if (forward) step else -step).coerceIn(0, max)
+        lastSeekKey = System.currentTimeMillis()
+    }
     fun seek(ms: Long) {
         val target = (p.currentPosition + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
         p.seekTo(target)
         hint = (if (ms > 0) "+${ms / 1000} s  ››" else "‹‹  −${-ms / 1000} s")
     }
+    // If the key release is missed, jump anyway shortly after the last press.
+    LaunchedEffect(lastSeekKey) { if (seekTarget != null) { delay(1200); commitSeek() } }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()
             .onKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown || panel != 0) return@onKeyEvent false
+                if (panel != 0) return@onKeyEvent false
+                if (e.type == KeyEventType.KeyUp) {
+                    if ((e.key == Key.DirectionLeft || e.key == Key.DirectionRight) && seekTarget != null) { commitSeek(); return@onKeyEvent true }
+                    return@onKeyEvent false
+                }
+                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 poke()
                 when (e.key) {
-                    Key.DirectionLeft -> { seek(-10_000); true }
-                    Key.DirectionRight -> { seek(10_000); true }
+                    Key.DirectionLeft -> { scrub(false, e.nativeKeyEvent.repeatCount); true }
+                    Key.DirectionRight -> { scrub(true, e.nativeKeyEvent.repeatCount); true }
                     Key.MediaRewind -> { seek(-30_000); true }
                     Key.MediaFastForward -> { seek(30_000); true }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.Spacebar -> { if (p.isPlaying) p.pause() else p.play(); true }
@@ -159,6 +182,8 @@ fun PlayerScreen(onExit: () -> Unit) {
             onRelease = { v -> if (v is PlayerView) v.player = null else if (v is android.view.SurfaceView) TvPlayer.player.clearVideoSurfaceView(v) },
         )
         val cur = now
+        // Music mode: artwork and lyrics instead of a video picture.
+        if (cur?.audioOnly == true) MusicStage(cur.video, pos)
         if (cur?.loading == true) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         cur?.error?.let { Text(it, color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.align(Alignment.Center).padding(48.dp)) }
         hint?.let {
@@ -175,26 +200,26 @@ fun PlayerScreen(onExit: () -> Unit) {
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
                     .padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 36.dp),
             ) {
-                if (cur != null) {
+                seekTarget?.let { t -> SeekPreview(cur, t, dur, Modifier.padding(bottom = 12.dp)) }
+                if (cur != null && seekTarget == null) {
                     Text(cur.video.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(cur.video.channelName, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f))
+                    val chapter = cur.chapters.lastOrNull { it.startSec * 1000L <= pos }?.title
+                    Text(listOfNotNull(cur.video.channelName, chapter?.let { "Chapter: $it" }).joinToString("  ·  "), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
                 }
-                LinearProgressIndicator(
-                    progress = { if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f },
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = Color(0xFFFF2D55), trackColor = Color.White.copy(alpha = 0.25f), drawStopIndicator = {}, gapSize = 0.dp,
-                )
+                ChapterBar(pos, dur, cur?.chapters.orEmpty(), seekTarget, Modifier.fillMaxWidth().padding(top = 16.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text(Fmt.duration(pos / 1000).ifBlank { "0:00" } + " / " + Fmt.duration(dur / 1000).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.weight(1f))
                     if (panel == 0) Text(
-                        (if (playing) "OK pause" else "OK play") + "   ◀ ▶ 10 s   ▲ options   ▼ up next",
+                        (if (playing) "OK pause" else "OK play") + "   ◀ ▶ seek (hold for faster)   ▲ options   ▼ up next",
                         color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.titleSmall,
                     )
                 }
                 when (panel) {
                     1 -> Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        TvButton("Quality · ${TvPlayer.qualityLabel(cur?.quality ?: 0)}", Icons.Default.HighQuality, focusRequester = panelFocus) { panel = 3 }
+                        if (cur?.audioOnly != true) TvButton("Quality · ${TvPlayer.qualityLabel(cur?.quality ?: 0)}", Icons.Default.HighQuality, focusRequester = panelFocus) { panel = 3 }
+                        if (!cur?.chapters.isNullOrEmpty()) TvButton("Chapters", Icons.Default.List, focusRequester = if (cur?.audioOnly == true) panelFocus else null) { panel = 4 }
+                        if (TvPlayer.audioTracks().size > 1) TvButton("Audio", Icons.Default.Language) { panel = 5 }
                         TvButton(if (data.captions) "Captions on" else "Captions off", Icons.Default.ClosedCaption, selected = data.captions) { TvPlayer.setCaptions(!data.captions) }
                         val speed = p.playbackParameters.speed
                         TvButton("Speed ${if (speed == 1f) "1×" else "$speed×"}", Icons.Default.Speed) {
@@ -217,6 +242,18 @@ fun PlayerScreen(onExit: () -> Unit) {
                             }
                         }
                     }
+                    4 -> {
+                        val chapters = cur?.chapters.orEmpty()
+                        Text("Chapters", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(top = 20.dp))
+                        LazyRow(contentPadding = PaddingValues(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            itemsIndexed(chapters) { i, c -> ChapterCard(c, if (i == 0) panelFocus else null) { p.seekTo(c.startSec * 1000L); panel = 0 } }
+                        }
+                    }
+                    5 -> Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        TvPlayer.audioTracks().forEachIndexed { i, (name, group, selected) ->
+                            TvButton(name, selected = selected, focusRequester = if (i == 0) panelFocus else null) { TvPlayer.selectAudio(group); panel = 0 }
+                        }
+                    }
                     2 -> {
                         val upNext = cur?.let { c ->
                             val i = c.queue.indexOfFirst { it.id == c.video.id }
@@ -225,12 +262,34 @@ fun PlayerScreen(onExit: () -> Unit) {
                         Text("Up next", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(top = 20.dp))
                         LazyRow(contentPadding = PaddingValues(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             itemsIndexed(upNext, key = { i, v -> "$i${v.id}" }) { i, v ->
-                                VideoCard(v, width = 260.dp, focusRequester = if (i == 0) panelFocus else null) { panel = 0; TvPlayer.play(v, cur?.queue.orEmpty()) }
+                                VideoCard(v, width = 260.dp, focusRequester = if (i == 0) panelFocus else null) { panel = 0; TvPlayer.play(v, cur?.queue.orEmpty(), audioOnly = cur?.audioOnly == true) }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+
+/** Chapter card: thumbnail, start time and title. */
+@Composable
+private fun ChapterCard(c: com.vitube.app.data.Chapter, focusRequester: FocusRequester?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        Modifier.width(240.dp).optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.remoteClick(onClick),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF26262E))
+                .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp)),
+        ) {
+            if (c.thumbnail != null) coil3.compose.AsyncImage(c.thumbnail, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Text(
+                Fmt.duration(c.startSec.toLong()).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Text(c.title, color = if (focused) Color.White else Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
     }
 }

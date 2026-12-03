@@ -166,8 +166,28 @@ private fun greeting() = when (java.time.LocalTime.now().hour) {
 }
 
 // ───────── Search ─────────
+/** Search requests from outside (Google Assistant, the remote's search key). */
+object SearchRequests {
+    val query = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val voice = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
+private val KEYS = listOf(
+    "a", "b", "c", "d", "e", "f", "g",
+    "h", "i", "j", "k", "l", "m", "n",
+    "o", "p", "q", "r", "s", "t", "u",
+    "v", "w", "x", "y", "z", "1", "2",
+    "3", "4", "5", "6", "7", "8", "9",
+    "0", "-", "'", "␣", "⌫", "✕", "🎤",
+)
+
+/**
+ * Search for the remote: a big A–Z keyboard on the left, suggestions on the right, results
+ * below that update as you type. Voice search with the 🎤 key (or the remote's search key /
+ * Google Assistant). [music] searches songs and plays them in music mode.
+ */
 @Composable
-fun SearchScreen() {
+fun SearchScreen(music: Boolean = false) {
     val nav = LocalTvNav.current
     val data by store.state.collectAsState()
     var text by remember { mutableStateOf("") }
@@ -176,56 +196,142 @@ fun SearchScreen() {
     val results = remember { mutableStateListOf<Video>() }
     var next by remember { mutableStateOf<(suspend () -> Paged<Item>)?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var systemKeyboard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val fieldFocus = rememberInitialFocus(Unit)
+    val keyFocus = rememberInitialFocus(Unit)
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (r.resultCode == Activity.RESULT_OK && !said.isNullOrBlank()) { text = said; query = said }
+        if (r.resultCode == Activity.RESULT_OK && !said.isNullOrBlank()) { text = said; query = said; store.addSearch(said) }
+    }
+    fun startVoice() {
+        runCatching {
+            voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, if (music) "Search songs" else "Search YouTube"))
+        }.onFailure { nav.message("Voice search isn't available on this TV") }
     }
     fun submit(q: String) { if (q.isNotBlank()) { text = q; query = q; store.addSearch(q) } }
+    // Requests from Google Assistant / the remote's search key
+    val pending by SearchRequests.query.collectAsState()
+    val voiceNow by SearchRequests.voice.collectAsState()
+    LaunchedEffect(pending) { pending?.let { submit(it); SearchRequests.query.value = null } }
+    LaunchedEffect(voiceNow) { if (voiceNow) { SearchRequests.voice.value = false; startVoice() } }
     LaunchedEffect(text) {
-        if (text.isBlank() || text == query) { suggestions = emptyList(); return@LaunchedEffect }
-        delay(250); suggestions = YouTube.suggestions(text).take(8)
+        if (text.isBlank()) { suggestions = emptyList(); return@LaunchedEffect }
+        delay(250); suggestions = YouTube.suggestions(text).take(7)
+        // Results follow your typing after a short pause.
+        delay(900); if (text.length >= 3 && text != query) query = text
     }
     LaunchedEffect(query) {
         if (query.isBlank()) return@LaunchedEffect
         results.clear(); next = null; loading = true
-        runCatching { YouTube.search(query, SearchFilter.VIDEOS).first }
+        runCatching { if (music) YouTube.musicSearch(query) else YouTube.search(query, SearchFilter.VIDEOS).first }
             .onSuccess { p -> results.addAll(p.items.filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort }); next = p.next }
         loading = false
     }
-    LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
-        item(span = { GridItemSpan(4) }) {
-            Column(Modifier.padding(top = 32.dp)) {
-                Text("Search", style = MaterialTheme.typography.headlineMedium)
-                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        text, { text = it }, singleLine = true, placeholder = { Text("Search YouTube") }, shape = RoundedCornerShape(50),
-                        leadingIcon = { androidx.compose.material3.Icon(Icons.Default.Search, null) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(text) }),
-                        modifier = Modifier.weight(1f).focusRequester(fieldFocus),
-                    )
-                    TvButton("Voice", Icons.Default.Mic, modifier = Modifier.padding(start = 16.dp)) {
-                        runCatching {
-                            voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PROMPT, "Search YouTube"))
-                        }.onFailure { nav.message("Voice search isn't available here. Use the remote's mic button on the keyboard.") }
+    fun key(k: String) = when (k) {
+        "␣" -> text += " "
+        "⌫" -> text = text.dropLast(1)
+        "✕" -> { text = ""; query = ""; results.clear() }
+        "🎤" -> startVoice()
+        else -> text += k
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp)) {
+        item {
+            Column(Modifier.padding(top = 28.dp)) {
+                Text(if (music) "Search songs" else "Search", style = MaterialTheme.typography.headlineMedium)
+                // what you've typed
+                Box(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 22.dp, vertical = 14.dp)) {
+                    Text(text.ifEmpty { if (music) "Songs, artists, albums" else "Type with the keys below or press 🎤" } + if (text.isNotEmpty()) "▏" else "",
+                        style = MaterialTheme.typography.headlineSmall, color = if (text.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                }
+                Row(Modifier.padding(top = 16.dp)) {
+                    // A–Z keyboard
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KEYS.chunked(7).forEachIndexed { r, row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEachIndexed { c, k -> KeyButton(k, if (r == 0 && c == 0) keyFocus else null) { key(k) } }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TvButton("Search") { submit(text) }
+                            TvButton(if (systemKeyboard) "Hide TV keyboard" else "TV keyboard") { systemKeyboard = !systemKeyboard }
+                        }
+                        if (systemKeyboard) OutlinedTextField(
+                            text, { text = it }, singleLine = true, placeholder = { Text("Type here") }, shape = RoundedCornerShape(50),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(text) }),
+                            modifier = Modifier.width(470.dp),
+                        )
+                    }
+                    // suggestions / recent searches
+                    Column(Modifier.padding(start = 32.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val list = suggestions.ifEmpty { data.searchHistory.take(7) }
+                        if (list.isNotEmpty()) Text(if (suggestions.isEmpty()) "Recent" else "Suggestions", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        list.forEach { sug -> TvButton(sug, Icons.Default.Search, modifier = Modifier.fillMaxWidth()) { submit(sug) } }
                     }
                 }
-                val chips = suggestions.ifEmpty { if (query.isBlank()) data.searchHistory.take(8) else emptyList() }
-                if (chips.isNotEmpty()) LazyRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(chips) { c -> TvButton(c) { submit(c) } }
-                }
+                if (query.isNotBlank()) Text("Results for “$query”", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
             }
         }
-        itemsIndexed(results, key = { i, v -> "$i${v.id}" }) { i, v -> VideoCard(v, width = 400.dp) { nav.play(v, results.toList()) } }
-        if (loading) item(span = { GridItemSpan(4) }) { CircularProgressIndicator(Modifier.padding(24.dp)) }
-        if (next != null && !loading && results.isNotEmpty()) item(span = { GridItemSpan(4) }) {
+        // results, four per row
+        items(results.chunked(4).size) { r ->
+            val row = results.chunked(4)[r]
+            Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                row.forEach { v -> VideoCard(v, width = 360.dp, progress = store.progressRatio(v.id)) { nav.play(v, results.toList(), music = music) } }
+            }
+        }
+        if (loading) item { CircularProgressIndicator(Modifier.padding(24.dp)) }
+        if (next != null && !loading && results.isNotEmpty()) item {
             TvButton("Load more") {
                 val n = next ?: return@TvButton
                 loading = true
                 scope.launch { runCatching { n() }.onSuccess { p -> results.addAll(p.items.filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort }); next = p.next }; loading = false }
             }
         }
+    }
+}
+
+/** One key of the on-screen keyboard. */
+@Composable
+private fun KeyButton(k: String, focusRequester: FocusRequester?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(58.dp).optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(12.dp)).background(if (focused) Color.White else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .remoteClick(onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(k.uppercase(), color = if (focused) Color(0xFF111111) else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge) }
+}
+
+// ───────── Music ─────────
+/** Music mode: songs play audio-only with artwork and lyrics; quick picks, recently played and charts. */
+@Composable
+fun MusicScreen() {
+    val nav = LocalTvNav.current
+    val data by store.state.collectAsState()
+    var searching by remember { mutableStateOf(false) }
+    var trending by remember { mutableStateOf<List<Video>>(emptyList()) }
+    var picks by remember { mutableStateOf<List<Video>>(emptyList()) }
+    androidx.activity.compose.BackHandler(enabled = searching) { searching = false }
+    if (searching) { SearchScreen(music = true); return }
+    val seed = data.musicHistory.firstOrNull()
+    LaunchedEffect(Unit) { trending = runCatching { YouTube.kiosk("trending_music") }.getOrDefault(emptyList()) }
+    LaunchedEffect(seed?.id) { picks = seed?.let { s -> runCatching { YouTube.radio(s.id, 30).filterNot { it.id == s.id } }.getOrDefault(emptyList()) }.orEmpty() }
+    val focus = rememberInitialFocus(Unit)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+        item {
+            Row(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Music", style = MaterialTheme.typography.headlineMedium)
+                    Text("Songs play as audio with lyrics on the big screen", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TvButton("Search songs", Icons.Default.Search, focusRequester = focus) { searching = true }
+            }
+        }
+        if (picks.isNotEmpty()) item { VideoRowSection("Quick picks", picks) { i, _ -> nav.play(picks[i], picks, music = true) } }
+        if (data.musicHistory.isNotEmpty()) item { VideoRowSection("Recently played", data.musicHistory.take(30)) { i, _ -> nav.play(data.musicHistory[i], data.musicHistory, music = true) } }
+        if (trending.isNotEmpty()) item { VideoRowSection("Trending music", trending.take(40)) { i, _ -> nav.play(trending[i], trending, music = true) } }
+        if (trending.isEmpty() && picks.isEmpty()) item { CircularProgressIndicator(Modifier.padding(48.dp)) }
     }
 }
 
@@ -357,11 +463,26 @@ fun SettingsScreen() {
     val focus = rememberInitialFocus(Unit)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 32.dp, bottom = 8.dp)) }
-        item { SettingRow("Import from your phone", "Subscriptions, history and playlists from ViTube on your phone", focus) { nav.phoneImport() } }
+        item { SettingRow("Phone link", "Play on TV from your phone, and keep your library in sync (code ${PhoneLink.code})", focus) { nav.phoneImport() } }
         item {
-            SettingRow("Video quality", if (data.maxQuality <= 0) "Auto" else "Up to ${data.maxQuality}p" + if (data.maxQuality >= 2160) " (4K)" else "") {
+            SettingRow("Video quality on Wi-Fi / Ethernet", if (data.maxQuality <= 0) "Auto" else "Up to ${data.maxQuality}p" + if (data.maxQuality >= 2160) " (4K)" else "") {
                 val i = QUALITIES.indexOf(data.maxQuality).coerceAtLeast(0)
                 store.edit { it.copy(maxQuality = QUALITIES[(i + 1) % QUALITIES.size]) }
+            }
+        }
+        item {
+            SettingRow("Video quality on a mobile hotspot", (if (data.maxQualityMetered <= 0) "Auto" else "Up to ${data.maxQualityMetered}p") + " · saves data") {
+                val i = QUALITIES.indexOf(data.maxQualityMetered).coerceAtLeast(0)
+                store.edit { it.copy(maxQualityMetered = QUALITIES[(i + 1) % QUALITIES.size]) }
+            }
+        }
+        item {
+            val c = com.vitube.tv.player.TvPlayer.bestCodec
+            SettingRow("Video codec", "${c.label} — the best one this TV decodes in hardware" + if (c == com.vitube.app.data.Codec.H264) " (1440p/4K/HDR need VP9 or AV1)" else " · 4K and HDR supported") {}
+        }
+        item {
+            SettingRow("Back button on Home", listOf("Exits the app", "Asks before exiting", "Stays on Home")[data.backOnHome.coerceIn(0, 2)]) {
+                store.edit { it.copy(backOnHome = (it.backOnHome + 1) % 3) }
             }
         }
         item { SettingRow("Captions (English)", if (data.captions) "On" else "Off") { com.vitube.tv.player.TvPlayer.setCaptions(!data.captions) } }
@@ -411,13 +532,12 @@ fun PhoneImportScreen() {
     val nav = LocalTvNav.current
     val info by PhoneLink.info.collectAsState()
     var last by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) { PhoneLink.start(); onDispose { PhoneLink.stop() } }
-    LaunchedEffect(Unit) { PhoneLink.events.collect { last = it; nav.message(it) } }
+    LaunchedEffect(Unit) { PhoneLink.events.collect { last = it } }
     val focus = rememberInitialFocus(Unit)
     Column(Modifier.fillMaxSize().padding(64.dp), verticalArrangement = Arrangement.Center) {
-        Text("Import from your phone", style = MaterialTheme.typography.headlineLarge)
+        Text("Phone link", style = MaterialTheme.typography.headlineLarge)
         Text(
-            "On your phone open ViTube → Library → Import & export → Send to ViTube TV, and type in:",
+            "On your phone open ViTube → Library → Import & export → ViTube TV. It usually finds this TV by itself; if asked, type in:",
             style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp),
         )
         val i = info
@@ -432,7 +552,7 @@ fun PhoneImportScreen() {
             }
         }
         Text(
-            "The phone and the TV must be on the same Wi-Fi. This screen only accepts your library while it's open.",
+            "Then use “Play on TV” on any video, and your library stays in sync whenever both apps are open. The phone and the TV must be on the same Wi-Fi.",
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 28.dp),
         )
         last?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp)) }

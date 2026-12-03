@@ -36,6 +36,12 @@ data class TvData(
     val searchHistory: List<String> = emptyList(),
     // TV settings
     val maxQuality: Int = 1080,
+    /** Quality cap on metered networks (mobile hotspot). */
+    val maxQualityMetered: Int = 720,
+    /** Back on Home: 0 = exit, 1 = ask first, 2 = stay. */
+    val backOnHome: Int = 1,
+    /** Songs played in music mode (newest first). */
+    val musicHistory: List<Video> = emptyList(),
     val captions: Boolean = false,
     val sponsorBlock: Boolean = true,
     val autoplay: Boolean = true,
@@ -107,6 +113,11 @@ class TvStore(context: Context) {
     }
     fun addSearch(q: String) = edit { d -> d.copy(searchHistory = (listOf(q) + d.searchHistory.filterNot { it.equals(q, true) }).take(20)) }
 
+    /** The TV's library in the phone app's backup format (for two-way sync). */
+    fun exportLibrary(): String = json.encodeToString(PhoneBackup.serializer(), data.let { d ->
+        PhoneBackup(d.subscriptions, d.history.take(2000), d.progress, d.watchLater, d.liked, d.playlists, d.searchHistory)
+    })
+
     /** Merges a backup from the phone app: adds subscriptions, history, playlists… Returns a summary. */
     fun importPhoneBackup(text: String): String {
         val b = json.decodeFromString(PhoneBackup.serializer(), text)
@@ -114,7 +125,8 @@ class TvStore(context: Context) {
             d.copy(
                 subscriptions = (d.subscriptions + b.subscriptions).distinctBy { it.id },
                 history = (d.history + b.history).distinctBy { it.video.id }.sortedByDescending { it.watchedAt }.take(1000),
-                progress = b.progress + d.progress,
+                // The newer watch position wins.
+                progress = (d.progress.keys + b.progress.keys).associateWith { k -> listOfNotNull(d.progress[k], b.progress[k]).maxBy { it.at } },
                 watchLater = (d.watchLater + b.watchLater).distinctBy { it.id },
                 liked = (d.liked + b.liked).distinctBy { it.id },
                 playlists = d.playlists + b.playlists.filter { p -> d.playlists.none { it.id == p.id } },

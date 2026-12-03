@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.launch
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Keep the library in sync with ViTube TV (quietly; only if a TV is paired and reachable).
+        kotlinx.coroutines.MainScope().launch { runCatching { com.vitube.app.data.TvLink.autoSync() } }
         // Connecting a controller lets the playback service run in the foreground
         // (background play + notification / lock-screen controls).
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()

@@ -94,6 +94,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Tv
 import com.vitube.app.ui.components.MenuAction
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -799,6 +800,8 @@ private fun StatBlock(value: String, label: String) {
 @Composable
 private fun MoreSheet(cur: com.vitube.app.player.NowPlaying, onQuality: () -> Unit, onDismiss: () -> Unit) {
     val settings by app.settings.state.collectAsStateWithLifecycle()
+    val snackbar = LocalSnackbar.current
+    val nav = LocalNav.current
     val context = LocalContext.current
     var loop by remember { mutableStateOf(PlayerManager.player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) }
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
@@ -823,6 +826,13 @@ private fun MoreSheet(cur: com.vitube.app.player.NowPlaying, onQuality: () -> Un
             Text("Sleep timer", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             SleepTimerChip()
         }
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("Play on TV") }, supportingContent = { Text("Continue this video on ViTube TV") }, leadingContent = { Icon(Icons.Default.Tv, null) },
+            modifier = Modifier.clickable {
+                onDismiss()
+                com.vitube.app.ui.components.playOnTv(cur.video, PlayerManager.player.currentPosition, snackbar, nav) { PlayerManager.player.pause() }
+            },
+        )
         androidx.compose.material3.ListItem(
             headlineContent = { Text("Play as music (ViMusic)") }, leadingContent = { Icon(Icons.Filled.MusicNote, null) },
             modifier = Modifier.clickable { onDismiss(); com.vitube.app.ui.ViMusic.play(context, listOf(cur.video), 0, cur.video.title) },
