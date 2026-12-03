@@ -266,7 +266,10 @@ class Library(context: Context) {
         d.copy(
             subscriptions = d.subscriptions.mergeBy(incoming.subscriptions) { it.id },
             history = d.history.mergeBy(incoming.history) { it.video.id }.sortedByDescending { it.watchedAt }.take(10_000),
-            progress = incoming.progress + d.progress,
+            // The newer watch position wins (phone ↔ TV sync).
+            progress = (d.progress.keys + incoming.progress.keys).associateWith { k ->
+                listOfNotNull(d.progress[k], incoming.progress[k]).maxBy { it.at }
+            },
             watchLater = d.watchLater.mergeBy(incoming.watchLater) { it.id },
             liked = d.liked.mergeBy(incoming.liked) { it.id },
             playlists = d.playlists.mergeBy(incoming.playlists) { it.id },

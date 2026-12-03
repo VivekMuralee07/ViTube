@@ -49,6 +49,9 @@ data class TvNow(
     val error: String? = null,
     val qualities: List<Int> = emptyList(),
     val quality: Int = 0,
+    /** Music mode: audio only, with artwork and lyrics on screen. */
+    val audioOnly: Boolean = false,
+    val chapters: List<com.vitube.app.data.Chapter> = emptyList(),
 )
 
 /** The TV's video player: DASH up to 4K, captions, resume, SponsorBlock and autoplay. */
@@ -91,11 +94,11 @@ object TvPlayer {
         })
     }
 
-    fun play(video: Video, queue: List<Video> = emptyList()) {
+    fun play(video: Video, queue: List<Video> = emptyList(), startMs: Long? = null, audioOnly: Boolean = false) {
         saveProgress()
         retries = 0
-        _now.value = TvNow(video, queue = queue)
-        load(video, null)
+        _now.value = TvNow(video, queue = queue, audioOnly = audioOnly)
+        load(video, startMs?.takeIf { it > 0 })
     }
 
     fun stop() {
@@ -117,19 +120,22 @@ object TvPlayer {
                 val full = with(YouTube) { info.toVideo() }
                 val d = app.store.data
                 val qualities = DashBuilder.qualities(info)
-                val wanted = quality ?: d.maxQuality
+                // Separate cap on a mobile hotspot (metered network) to save data.
+                val wanted = quality ?: if (isMetered()) d.maxQualityMetered else d.maxQuality
                 val q = if (wanted <= 0) 0 else qualities.firstOrNull { it <= wanted } ?: qualities.lastOrNull() ?: 0
                 val related = YouTube.related(info).filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort }
-                _now.value = (_now.value ?: TvNow(full)).copy(video = full, info = info, related = related, loading = false, error = null, qualities = qualities, quality = q)
-                val src = withContext(Dispatchers.Default) { source(info, full, q) } ?: error("No playable stream found")
+                val audioOnly = _now.value?.audioOnly == true
+                _now.value = (_now.value ?: TvNow(full)).copy(video = full, info = info, related = related, loading = false, error = null, qualities = qualities, quality = q, chapters = YouTube.chapters(info))
+                val src = withContext(Dispatchers.Default) { source(info, full, q, audioOnly) } ?: error("No playable stream found")
                 // Resume where you left off (songs always start from the beginning).
                 var start = startMs ?: 0L
-                if (startMs == null && !isMusic(info, full)) d.progress[video.id]?.let { p -> if (p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) start = p.positionMs }
+                if (startMs == null && !audioOnly && !isMusic(info, full)) d.progress[video.id]?.let { p -> if (p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) start = p.positionMs }
                 player.setMediaSource(src, start)
                 applyTracks(q > 0)
                 player.prepare()
                 player.play()
-                app.store.addHistory(full)
+                if (audioOnly) app.store.edit { s -> s.copy(musicHistory = (listOf(full) + s.musicHistory.filterNot { it.id == full.id }).take(200)) }
+                else app.store.addHistory(full)
                 if (d.sponsorBlock) scope.launch { segments = runCatching { app.community.sponsorSegments(full.id, SB_SKIP) }.getOrDefault(emptyList()) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -140,18 +146,56 @@ object TvPlayer {
         }
     }
 
-    private fun source(info: StreamInfo, video: Video, quality: Int): MediaSource? {
+    private fun source(info: StreamInfo, video: Video, quality: Int, audioOnly: Boolean): MediaSource? {
         val ds = YouTubeDataSource.factory()
         val item = MediaItem.Builder().setMediaId(video.id).setUri(Uri.parse(video.url))
             .setMediaMetadata(MediaMetadata.Builder().setTitle(video.title).setArtist(video.channelName).build())
+        if (audioOnly) {
+            // Music mode: only the best audio stream.
+            DashBuilder.build(info, Codec.AUTO, audioOnly = true, bestAudioOnly = true)?.let { xml ->
+                val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
+                return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
+            }
+            DashBuilder.pickAudio(info)?.let { return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(it.content).build()) }
+        }
         if (video.isLive && !info.hlsUrl.isNullOrBlank()) return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
-        DashBuilder.build(info, Codec.AUTO, false, if (quality > 0) quality else Int.MAX_VALUE)?.let { xml ->
+        DashBuilder.build(info, bestCodec, false, if (quality > 0) quality else Int.MAX_VALUE)?.let { xml ->
             val manifest = DashManifestParser().parse(Uri.parse("https://vitube.local/${video.id}.mpd"), ByteArrayInputStream(xml.toByteArray()))
             return DashMediaSource.Factory(ds).createMediaSource(manifest, item.setMimeType(MimeTypes.APPLICATION_MPD).build())
         }
         if (!info.hlsUrl.isNullOrBlank()) return HlsMediaSource.Factory(ds).createMediaSource(item.setUri(info.hlsUrl).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         val muxed = info.videoStreams.filter { it.isUrl }.maxByOrNull { it.height } ?: return null
         return ProgressiveMediaSource.Factory(ds).createMediaSource(item.setUri(muxed.content).build())
+    }
+
+    /**
+     * The video codec this TV decodes in hardware, best first (AV1 → VP9 → H.264). 1440p, 4K and HDR on
+     * YouTube are VP9 / AV1 only; software decoding them would stutter, so only hardware ones count.
+     */
+    val bestCodec: Codec by lazy {
+        val decoders = runCatching { android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
+        fun hw(mime: String) = decoders.any { d ->
+            d.supportedTypes.any { it.equals(mime, true) } &&
+                (if (android.os.Build.VERSION.SDK_INT >= 29) d.isHardwareAccelerated else !d.name.startsWith("OMX.google") && !d.name.startsWith("c2.android"))
+        }
+        when { hw("video/av01") -> Codec.AV1; hw("video/x-vnd.on2.vp9") -> Codec.VP9; else -> Codec.H264 }
+    }
+
+    private fun isMetered(): Boolean = runCatching {
+        (app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    }.getOrDefault(false)
+
+    /** Audio languages of the current video (dubbed tracks), with the one playing marked. */
+    fun audioTracks(): List<Triple<String, androidx.media3.common.Tracks.Group, Boolean>> =
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.mapIndexed { i, g ->
+            val f = g.getTrackFormat(0)
+            val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: "Track ${i + 1}"
+            Triple(name, g, g.isSelected)
+        }.distinctBy { it.first }
+
+    fun selectAudio(group: androidx.media3.common.Tracks.Group) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, 0)).build()
     }
 
     fun applyTracks(forceHighest: Boolean = (_now.value?.quality ?: 0) > 0) {
@@ -179,23 +223,24 @@ object TvPlayer {
         val cur = _now.value ?: return null
         val i = cur.queue.indexOfFirst { it.id == cur.video.id }
         if (i >= 0 && i + 1 < cur.queue.size) return cur.queue[i + 1]
-        val recent = app.store.data.history.take(50).map { it.video.id }.toSet()
+        val d = app.store.data
+        val recent = (if (cur.audioOnly) d.musicHistory.take(50).map { it.id } else d.history.take(50).map { it.video.id }).toSet()
         return cur.related.firstOrNull { it.id !in recent && !it.isLive } ?: cur.related.firstOrNull()
     }
 
-    fun next() { nextVideo()?.let { play(it, _now.value?.queue.orEmpty()) } }
+    fun next() { val cur = _now.value; nextVideo()?.let { play(it, cur?.queue.orEmpty(), audioOnly = cur?.audioOnly == true) } }
 
     fun previous() {
         if (player.currentPosition > 5000) return player.seekTo(0)
         val cur = _now.value ?: return
         val i = cur.queue.indexOfFirst { it.id == cur.video.id }
-        if (i > 0) play(cur.queue[i - 1], cur.queue) else player.seekTo(0)
+        if (i > 0) play(cur.queue[i - 1], cur.queue, audioOnly = cur.audioOnly) else player.seekTo(0)
     }
 
     private fun onEnded() {
         val cur = _now.value ?: return
         if (player.duration > 0) app.store.setProgress(cur.video.id, player.duration, player.duration)
-        if (app.store.data.autoplay) nextVideo()?.let { n -> messages.tryEmit("Up next: ${n.title}"); play(n, cur.queue) }
+        if (app.store.data.autoplay || cur.audioOnly) nextVideo()?.let { n -> messages.tryEmit("Up next: ${n.title}"); play(n, cur.queue, audioOnly = cur.audioOnly) }
     }
 
     fun saveProgress() {

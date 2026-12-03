@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -68,8 +69,8 @@ sealed interface Overlay {
 
 /** Navigation for every screen. */
 class TvNav(private val stack: MutableList<Overlay>, val message: (String) -> Unit) {
-    fun play(v: Video, queue: List<Video> = emptyList()) {
-        TvPlayer.play(v, queue)
+    fun play(v: Video, queue: List<Video> = emptyList(), startMs: Long? = null, music: Boolean = false) {
+        TvPlayer.play(v, queue, startMs, music)
         if (stack.lastOrNull() != Overlay.Player) stack.add(Overlay.Player)
     }
     fun channel(id: String) { if (id.isNotBlank()) stack.add(Overlay.Channel(id)) }
@@ -87,7 +88,7 @@ val openVideo = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), SUBS("Subscriptions", Icons.Default.Subscriptions),
-    LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings),
+    MUSIC("Music", Icons.Default.MusicNote), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings),
 }
 
 @Composable
@@ -104,9 +105,29 @@ fun TvUi() {
         LaunchedEffect(Unit) {
             openVideo.collect { id -> openVideo.resetReplayCache(); nav.play(Video(id)) }
         }
+        // Play on TV from the phone: open the video at the same spot.
+        LaunchedEffect(Unit) {
+            com.vitube.tv.data.PhoneLink.playRequests.collect { r -> stack.clear(); nav.play(Video(r.id), startMs = r.positionMs); show("Playing from your phone") }
+        }
+        LaunchedEffect(Unit) { com.vitube.tv.data.PhoneLink.events.collect { show(it) } }
         LaunchedEffect(Unit) { delay(4000); if (TvApp.instance.store.data.autoUpdate) TvApp.instance.updater.check() }
         BackHandler(enabled = stack.isNotEmpty()) { nav.back() }
         BackHandler(enabled = stack.isEmpty() && tab != Tab.HOME) { tab = Tab.HOME }
+        // Back on Home: exit (default system behaviour), ask first, or stay.
+        val backOnHome = TvApp.instance.store.state.collectAsState().value.backOnHome
+        var askExit by remember { mutableStateOf(false) }
+        val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+        BackHandler(enabled = stack.isEmpty() && tab == Tab.HOME && backOnHome != 0) { if (backOnHome == 1) askExit = true else show("Back stays on Home (change it in Settings)") }
+        if (askExit) AlertDialog(
+            onDismissRequest = { askExit = false },
+            title = { Text("Exit ViTube TV?") },
+            confirmButton = { TextButton(onClick = { afterKey { askExit = false; activity?.finish() } }) { Text("Exit") } },
+            dismissButton = { TextButton(onClick = { afterKey { askExit = false } }) { Text("Stay") } },
+        )
+        // Search from Google Assistant or the remote's search key
+        val searchReq by SearchRequests.query.collectAsState()
+        val voiceReq by SearchRequests.voice.collectAsState()
+        LaunchedEffect(searchReq, voiceReq) { if (searchReq != null || voiceReq) { if (stack.lastOrNull() == Overlay.Player) TvPlayer.stop(); stack.clear(); tab = Tab.SEARCH } }
 
         CompositionLocalProvider(LocalTvNav provides nav) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -119,6 +140,7 @@ fun TvUi() {
                                 Tab.HOME -> HomeScreen()
                                 Tab.SEARCH -> SearchScreen()
                                 Tab.SUBS -> SubscriptionsScreen()
+                                Tab.MUSIC -> MusicScreen()
                                 Tab.LIBRARY -> LibraryScreen()
                                 Tab.SETTINGS -> SettingsScreen()
                             }

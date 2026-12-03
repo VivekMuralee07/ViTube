@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.MusicNote
@@ -215,6 +216,7 @@ data class MenuAction(val label: String, val icon: ImageVector, val action: () -
 
 @Composable
 fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
+    val nav = LocalNav.current
     var open by remember { mutableStateOf(false) }
     var playlistDialog by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
@@ -223,6 +225,7 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             extra.forEach { a -> DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { Icon(a.icon, null) }, onClick = { open = false; a.action() }) }
+            DropdownMenuItem(text = { Text("Play on TV") }, leadingIcon = { Icon(Icons.Default.Tv, null) }, onClick = { open = false; playOnTv(video, 0L, snackbar, nav) })
             DropdownMenuItem(text = { Text("Play next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, onClick = { open = false; com.vitube.app.player.PlayerManager.playNext(video) })
             DropdownMenuItem(text = { Text("Add to queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) }, onClick = { open = false; com.vitube.app.player.PlayerManager.addToQueue(video) })
             DropdownMenuItem(
@@ -252,6 +255,19 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
         }
     }
     if (playlistDialog) SaveToPlaylistDialog(video) { playlistDialog = false }
+}
+
+/** Sends [video] to the paired ViTube TV (or explains how to pair one). */
+fun playOnTv(video: Video, positionMs: Long, snackbar: (String) -> Unit, nav: com.vitube.app.ui.Nav, onPlaying: () -> Unit = {}) {
+    if (com.vitube.app.data.TvLink.paired.value == null) {
+        snackbar("Pair your TV first: Library → Import & export → ViTube TV")
+        nav.go("import")
+        return
+    }
+    snackbar("Sending to your TV…")
+    kotlinx.coroutines.MainScope().launch {
+        com.vitube.app.data.TvLink.play(video, positionMs).onSuccess { snackbar(it); onPlaying() }.onFailure { snackbar(it.message ?: "Couldn't reach the TV") }
+    }
 }
 
 fun shareVideo(context: android.content.Context, video: Video, atSeconds: Long? = null) {
