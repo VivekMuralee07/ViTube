@@ -154,6 +154,11 @@ fun TvUi() {
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
                 UpdateDialog()
                 CrashReport()
+                var intro by remember { mutableStateOf(!Intro.shown) }
+                if (intro) AppIntro(
+                    com.vitube.tv.R.drawable.logo_mark, listOf("Vi" to Color.White, "Tube" to Color(0xFFFF3B47), " TV" to Color.White.copy(alpha = 0.6f)),
+                    Outfit, listOf(Color(0xFF6D3AE0), Color(0xFFD7357F), Color(0xFFFF4A3D)), scale = 1.4f,
+                ) { Intro.shown = true; intro = false }
             }
         }
     }
@@ -170,9 +175,7 @@ private fun Rail(current: Tab, onSelect: (Tab) -> Unit) {
             .onFocusChanged { hasFocus = it.hasFocus }
             .padding(vertical = 28.dp, horizontal = 16.dp),
     ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.PlayArrow, "ViTube", tint = Color.White, modifier = Modifier.size(32.dp))
-        }
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.size(52.dp))
         Spacer(Modifier.height(36.dp))
         Tab.entries.forEach { t -> RailItem(t, t == current, hasFocus) { onSelect(t) } }
     }

@@ -1,5 +1,6 @@
 package com.vitube.app.ui.screens
 
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,10 +90,8 @@ fun TopBar(title: String? = null, actions: @Composable () -> Unit = {}) {
     ) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (title == null) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Brush.linearGradient(BrandGradient)), contentAlignment = Alignment.Center) {
-                Text("▶", color = Color.White, fontSize = 14.sp)
-            }
-            Text("ViTube", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, modifier = Modifier.padding(start = 10.dp).weight(1f))
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.app.R.drawable.logo_mark), null, Modifier.size(30.dp))
+            Text(androidx.compose.ui.text.buildAnnotatedString { append("Vi"); withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B47))) { append("Tube") } }, fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, modifier = Modifier.padding(start = 10.dp).weight(1f))
         } else {
             Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
         }

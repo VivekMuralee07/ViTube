@@ -1,5 +1,6 @@
 package com.vitube.app.ui
 
+import androidx.compose.ui.graphics.Color
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -247,6 +248,11 @@ fun ViTubeAppUi(inPip: Boolean) {
         if (onboarding && !inPip) OnboardingScreen(onImport = { onboarding = false; nav.go("import") }, onDone = { onboarding = false })
         val timeUp by com.vitube.app.data.KidsGuard.timeUp.collectAsStateWithLifecycle()
         if (timeUp && !inPip) TimeUpScreen()
+        var intro by remember { mutableStateOf(!Intro.shown && !inPip) }
+        if (intro) AppIntro(
+            com.vitube.app.R.drawable.logo_mark, listOf("Vi" to Color.White, "Tube" to Color(0xFFFF3B47)),
+            com.vitube.app.ui.theme.Outfit, listOf(Color(0xFF6D3AE0), Color(0xFFD7357F), Color(0xFFFF4A3D)),
+        ) { Intro.shown = true; intro = false }
         }
     }
 }

@@ -112,7 +112,10 @@ fun HomeScreen(nav: (String) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("ViMusic", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.music.R.drawable.logo_mark), null, Modifier.size(18.dp))
+                        Text("  ViMusic", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                     Text(greeting(), style = MaterialTheme.typography.headlineMedium)
                 }
                 IconButton(onClick = { nav("search") }) { Icon(Icons.Default.Search, "Search") }
