@@ -173,6 +173,7 @@ fun ImportScreen() {
                 Text("Import & export", style = MaterialTheme.typography.headlineSmall)
             }
         }
+        item { SendToTvCard() }
         done?.let { msg ->
             item {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(16.dp)) {

@@ -1,0 +1,210 @@
+package com.vitube.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.vitube.app.data.Updater
+import com.vitube.app.data.Video
+import com.vitube.tv.TvApp
+import com.vitube.tv.player.TvPlayer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+
+/** Screens shown over the tabs. */
+sealed interface Overlay {
+    data object Player : Overlay
+    data class Channel(val id: String) : Overlay
+    data object PhoneImport : Overlay
+}
+
+/** Navigation for every screen. */
+class TvNav(private val stack: MutableList<Overlay>, val message: (String) -> Unit) {
+    fun play(v: Video, queue: List<Video> = emptyList()) {
+        TvPlayer.play(v, queue)
+        if (stack.lastOrNull() != Overlay.Player) stack.add(Overlay.Player)
+    }
+    fun channel(id: String) { if (id.isNotBlank()) stack.add(Overlay.Channel(id)) }
+    fun phoneImport() = stack.add(Overlay.PhoneImport)
+    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+}
+
+val LocalTvNav = staticCompositionLocalOf<TvNav> { error("no nav") }
+
+/** Videos opened from other apps (YouTube links). */
+val openVideo = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), SUBS("Subscriptions", Icons.Default.Subscriptions),
+    LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings),
+}
+
+@Composable
+fun TvUi() {
+    TvTheme {
+        val stack = remember { mutableStateListOf<Overlay>() }
+        val snackbar = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val show: (String) -> Unit = { m -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(m) } }
+        val nav = remember { TvNav(stack, show) }
+        var tab by remember { mutableStateOf(Tab.HOME) }
+
+        LaunchedEffect(Unit) { TvPlayer.messages.collect { show(it) } }
+        LaunchedEffect(Unit) {
+            openVideo.collect { id -> openVideo.resetReplayCache(); nav.play(Video(id)) }
+        }
+        LaunchedEffect(Unit) { delay(4000); if (TvApp.instance.store.data.autoUpdate) TvApp.instance.updater.check() }
+        BackHandler(enabled = stack.isNotEmpty()) { nav.back() }
+        BackHandler(enabled = stack.isEmpty() && tab != Tab.HOME) { tab = Tab.HOME }
+
+        CompositionLocalProvider(LocalTvNav provides nav) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                val top = stack.lastOrNull()
+                if (top == null) {
+                    Row(Modifier.fillMaxSize()) {
+                        Rail(tab) { tab = it }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            when (tab) {
+                                Tab.HOME -> HomeScreen()
+                                Tab.SEARCH -> SearchScreen()
+                                Tab.SUBS -> SubscriptionsScreen()
+                                Tab.LIBRARY -> LibraryScreen()
+                                Tab.SETTINGS -> SettingsScreen()
+                            }
+                        }
+                    }
+                } else when (top) {
+                    Overlay.Player -> PlayerScreen(onExit = { nav.back() })
+                    is Overlay.Channel -> ChannelScreen(top.id)
+                    Overlay.PhoneImport -> PhoneImportScreen()
+                }
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
+                UpdateDialog()
+            }
+        }
+    }
+}
+
+/** Side menu: icons only, it widens with labels while you're on it. */
+@Composable
+private fun Rail(current: Tab, onSelect: (Tab) -> Unit) {
+    var hasFocus by remember { mutableStateOf(false) }
+    val width by animateDpAsState(if (hasFocus) 230.dp else 88.dp, label = "rail")
+    Column(
+        Modifier.width(width).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(Color(0xFF16161C), Color(0xFF16161C).copy(alpha = if (hasFocus) 1f else 0.6f))))
+            .onFocusChanged { hasFocus = it.hasFocus }
+            .padding(vertical = 28.dp, horizontal = 16.dp),
+    ) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(Brand)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.PlayArrow, "ViTube", tint = Color.White, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(36.dp))
+        Tab.entries.forEach { t -> RailItem(t, t == current, hasFocus) { onSelect(t) } }
+    }
+}
+
+@Composable
+private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (focused) Color.White else if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val c = if (focused) Color(0xFF111111) else if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(t.icon, t.label, tint = c, modifier = Modifier.size(26.dp))
+        if (expanded) Text("   " + t.label, color = c, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun UpdateDialog() {
+    val updater = TvApp.instance.updater
+    val state by updater.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val close = { updater.manual = false; updater.dismiss() }
+    when (val s = state) {
+        is Updater.State.Available -> if (updater.manual || s.update.versionCode != TvApp.instance.store.data.skippedUpdate) AlertDialog(
+            onDismissRequest = close,
+            title = { Text("ViTube TV ${s.update.versionName} is out") },
+            text = { Text("You have ${updater.currentVersion}. Your library stays.") },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { TvApp.instance.store.edit { it.copy(skippedUpdate = s.update.versionCode) }; close() }) { Text("Skip this version") }
+                    TextButton(onClick = close) { Text("Later") }
+                    TextButton(onClick = { scope.launch { updater.download(s.update) } }) { Text("Update now") }
+                }
+            },
+        )
+        is Updater.State.Downloading -> AlertDialog(
+            onDismissRequest = {}, title = { Text("Downloading ${s.update.versionName}") },
+            text = { LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = close) { Text("Hide") } },
+        )
+        is Updater.State.ReadyToInstall -> AlertDialog(
+            onDismissRequest = close, title = { Text("Ready to install") },
+            text = { Text("Choose Install. If the TV asks, allow ViTube TV to install apps, then choose Install again.") },
+            confirmButton = { TextButton(onClick = { updater.install(s.file) }) { Text("Install") } },
+            dismissButton = { TextButton(onClick = close) { Text("Later") } },
+        )
+        is Updater.State.UpToDate -> if (updater.manual) AlertDialog(
+            onDismissRequest = close, title = { Text("You're up to date") }, text = { Text("ViTube TV ${updater.currentVersion} is the latest version.") },
+            confirmButton = { TextButton(onClick = close) { Text("OK") } },
+        )
+        is Updater.State.Failed -> if (updater.manual) AlertDialog(
+            onDismissRequest = close, title = { Text("Update check failed") }, text = { Text(s.message) },
+            confirmButton = { TextButton(onClick = close) { Text("OK") } },
+        )
+        else -> {}
+    }
+}
