@@ -1,5 +1,6 @@
 package com.vitube.music.ui
 
+import androidx.compose.ui.graphics.Color
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SharedTransitionLayout
@@ -172,6 +173,11 @@ fun MusicUi() {
                         MiniPlayer(onOpen = { showNow = true }, modifier = Modifier.padding(bottom = navBar), artModifier = artModifier)
                     }
                 }
+                var intro by remember { mutableStateOf(!Intro.shown) }
+                if (intro) AppIntro(
+                    com.vitube.music.R.drawable.logo_mark, listOf("Vi" to Color.White, "Music" to Color(0xFFFF6A8A)),
+                    Outfit, Brand,
+                ) { Intro.shown = true; intro = false }
             }
         }
         UpdateDialog()

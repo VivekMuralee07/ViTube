@@ -1,5 +1,6 @@
 package com.vitube.app.ui
 
+import androidx.compose.ui.text.withStyle
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -81,10 +82,8 @@ fun OnboardingScreen(onImport: () -> Unit, onDone: () -> Unit) {
         Box(Modifier.fillMaxWidth().height(320.dp).background(Brush.verticalGradient(listOf(BrandGradient[0].copy(alpha = 0.35f), Color.Transparent))))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(BrandGradient)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.PlayArrow, null, tint = Color.White)
-                }
-                Text("ViTube", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 10.dp).weight(1f))
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.app.R.drawable.logo_mark), null, Modifier.size(36.dp))
+                Text(androidx.compose.ui.text.buildAnnotatedString { append("Vi"); withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B47))) { append("Tube") } }, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 10.dp).weight(1f))
                 TextButton(onClick = { finish() }) { Text("Skip") }
             }
             // step dots
