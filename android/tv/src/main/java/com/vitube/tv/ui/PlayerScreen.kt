@@ -1,5 +1,7 @@
 package com.vitube.tv.ui
 
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -186,6 +188,8 @@ fun PlayerScreen(onExit: () -> Unit) {
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                         keepScreenOn = true
+                        // Captions are drawn by the screen itself (smaller and centred).
+                        subtitleView?.visibility = android.view.View.GONE
                         player = TvPlayer.player
                     } as android.view.View
                 }.getOrElse {
@@ -214,6 +218,18 @@ fun PlayerScreen(onExit: () -> Unit) {
 
         val glow = accent()
         val visible = overlay || panel != 0 || seekTarget != null
+        // Captions: smaller, centred near the bottom, lifted above the controls when they show.
+        val captions by TvPlayer.captions.collectAsState()
+        if (data.captions && captions.isNotBlank() && cur?.audioOnly != true) Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = if (visible) 150.dp else 36.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                captions.replace(">>", "").lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(2).joinToString("\n"),
+                color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(0.7f).wrapContentWidth().clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
         // Up next card (bottom right) with a countdown.
         AnimatedVisibility(showUpNext, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 120.dp)) {
             val n = upNext
