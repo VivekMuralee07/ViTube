@@ -1,5 +1,6 @@
 package com.vitube.tv.ui
 
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import android.view.ViewGroup
@@ -103,7 +104,7 @@ fun PlayerScreen(onExit: () -> Unit) {
         }
     }
     // Controls fade out a few seconds after the last key press while playing.
-    LaunchedEffect(touched, panel, playing) { if (panel == 0 && playing) { delay(4000); overlay = false } }
+    LaunchedEffect(touched, panel, playing) { if (panel == 0 && playing) { delay(3000); overlay = false } }
     LaunchedEffect(hint) { if (hint != null) { delay(900); hint = null } }
     LaunchedEffect(panel) {
         if (panel == 0) repeat(5) { delay(80); if (runCatching { root.requestFocus() }.isSuccess) return@LaunchedEffect }
@@ -127,6 +128,19 @@ fun PlayerScreen(onExit: () -> Unit) {
         p.seekTo(target)
         hint = (if (ms > 0) "+${ms / 1000} s  ››" else "‹‹  −${-ms / 1000} s")
     }
+    // "Up next" card in the last 10 seconds: Play now or Cancel (OK / ◀ ▶ / Back).
+    val upNext = remember(now?.video?.id, now?.related, now?.queue) { TvPlayer.nextVideo() }
+    var cancelledFor by remember { mutableStateOf<String?>(null) }
+    val nowCur = now
+    val showUpNext = nowCur != null && !nowCur.audioOnly && data.autoplay && upNext != null && dur > 30_000 && (dur - pos) in 1..10_000 &&
+        panel == 0 && seekTarget == null && cancelledFor != nowCur.video.id && playing
+    val upNextFocus = remember { FocusRequester() }
+    LaunchedEffect(showUpNext) {
+        if (showUpNext) repeat(5) { delay(80); if (runCatching { upNextFocus.requestFocus() }.isSuccess) return@LaunchedEffect }
+        else if (panel == 0) runCatching { root.requestFocus() }
+    }
+    BackHandler(enabled = showUpNext) { nowCur?.video?.id?.let { cancelledFor = it; TvPlayer.autoplayCancelledFor = it } }
+
     // If the key release is missed, jump anyway shortly after the last press.
     LaunchedEffect(lastSeekKey) { if (seekTarget != null) { delay(1200); commitSeek() } }
 
@@ -134,6 +148,8 @@ fun PlayerScreen(onExit: () -> Unit) {
         Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()
             .onKeyEvent { e ->
                 if (panel != 0) return@onKeyEvent false
+                // While the Up next card is showing, the remote moves between its buttons.
+                if (showUpNext && e.key in listOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) return@onKeyEvent false
                 if (e.type == KeyEventType.KeyUp) {
                     if ((e.key == Key.DirectionLeft || e.key == Key.DirectionRight) && seekTarget != null) { commitSeek(); return@onKeyEvent true }
                     return@onKeyEvent false
@@ -196,26 +212,57 @@ fun PlayerScreen(onExit: () -> Unit) {
             )
         }
 
-        // bottom: title, progress and the panels
-        AnimatedVisibility(overlay || panel != 0, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+        val glow = accent()
+        val visible = overlay || panel != 0 || seekTarget != null
+        // Up next card (bottom right) with a countdown.
+        AnimatedVisibility(showUpNext, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 120.dp)) {
+            val n = upNext
+            if (n != null) Column(
+                Modifier.width(460.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF16161C).copy(alpha = 0.94f))
+                    .border(2.dp, glow.copy(alpha = 0.6f), RoundedCornerShape(22.dp)).padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(168.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) { Thumb(n, Modifier.fillMaxSize()) }
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text("Up next in ${((dur - pos) / 1000 + 1).coerceAtLeast(1)}", style = MaterialTheme.typography.titleSmall, color = glow)
+                        Text(n.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(n.channelName, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), maxLines = 1)
+                    }
+                }
+                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvButton("Play now", Icons.Default.PlayArrow, focusRequester = upNextFocus) { TvPlayer.next() }
+                    TvButton("Cancel") { nowCur?.video?.id?.let { cancelledFor = it; TvPlayer.autoplayCancelledFor = it } }
+                }
+            }
+        }
+        // top: title, channel and chapter
+        AnimatedVisibility(visible && cur != null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            Row(
+                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
+                    .padding(start = 56.dp, end = 56.dp, top = 36.dp, bottom = 64.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(cur?.video?.title?.ifBlank { "Loading…" }.orEmpty(), style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val chapter = cur?.chapters?.lastOrNull { it.startSec * 1000L <= pos }?.title
+                    Text(listOfNotNull(cur?.video?.channelName, chapter?.let { "Chapter: $it" }).joinToString("  ·  "), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                }
+                Text(java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date()), style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(start = 24.dp))
+            }
+        }
+        // bottom: progress bar, then the panels (only after ▲ / ▼)
+        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-                    .padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 36.dp),
+                    .padding(start = 56.dp, end = 56.dp, top = 64.dp, bottom = 32.dp),
             ) {
                 seekTarget?.let { t -> SeekPreview(cur, t, dur, Modifier.padding(bottom = 12.dp)) }
-                if (cur != null && seekTarget == null) {
-                    Text(cur.video.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val chapter = cur.chapters.lastOrNull { it.startSec * 1000L <= pos }?.title
-                    Text(listOfNotNull(cur.video.channelName, chapter?.let { "Chapter: $it" }).joinToString("  ·  "), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
-                }
-                ChapterBar(pos, dur, cur?.chapters.orEmpty(), seekTarget, Modifier.fillMaxWidth().padding(top = 16.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text(Fmt.duration(pos / 1000).ifBlank { "0:00" } + " / " + Fmt.duration(dur / 1000).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.titleSmall)
+                ChapterBar(pos, dur, cur?.chapters.orEmpty(), seekTarget, Modifier.fillMaxWidth(), color = glow)
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(Fmt.duration(pos / 1000).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
-                    if (panel == 0) Text(
-                        (if (playing) "OK pause" else "OK play") + "   ◀ ▶ seek (hold for faster)   ▲ options   ▼ up next",
-                        color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.titleSmall,
-                    )
+                    if (panel == 0) Text("▲ options    ▼ up next", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.weight(1f))
+                    Text("−" + Fmt.duration(((dur - pos).coerceAtLeast(0)) / 1000).ifBlank { "0:00" }, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
                 when (panel) {
                     1 -> Row(Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

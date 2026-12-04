@@ -31,6 +31,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.vitube.tv.player.PreviewPlayer
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -73,39 +77,61 @@ fun Thumb(video: Video, modifier: Modifier) {
     AsyncImage(candidates[i.coerceAtMost(candidates.lastIndex)], null, contentScale = ContentScale.Crop, modifier = modifier, onError = { if (i < candidates.lastIndex) i++ })
 }
 
-/** Video card for the remote: grows and gets a white outline when selected. */
+/**
+ * Video card for the remote: when selected it grows smoothly, gets a white outline and a glow in
+ * the video's colour, and after a moment plays a muted preview inside the card.
+ */
 @Composable
-fun VideoCard(video: Video, width: Dp = 300.dp, progress: Float = 0f, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
+fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusRequester: FocusRequester? = null, preview: Boolean = true, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "card")
-    val shape = RoundedCornerShape(14.dp)
+    val scale by animateFloatAsState(if (focused) 1.1f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 380f), label = "card")
+    val glow = accent()
+    val shape = RoundedCornerShape(16.dp)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val previews = com.vitube.tv.TvApp.instance.store.state.collectAsState().value.previews && preview
+    androidx.compose.runtime.LaunchedEffect(focused, previews) {
+        if (focused) {
+            Spotlight.video = video
+            if (previews) { kotlinx.coroutines.delay(1300); PreviewPlayer.start(context, video) }
+        } else PreviewPlayer.stopIf(video.id)
+    }
+    androidx.compose.runtime.DisposableEffect(video.id) { onDispose { PreviewPlayer.stopIf(video.id) } }
     Column(
-        Modifier.width(width).graphicsLayer { scaleX = scale; scaleY = scale }
+        Modifier.width(width).zIndex(if (focused) 1f else 0f).graphicsLayer { scaleX = scale; scaleY = scale }
             .optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.remoteClick(onClick),
     ) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .then(if (focused) Modifier.shadow(28.dp, shape, ambientColor = glow, spotColor = glow) else Modifier)
+                .clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape),
         ) {
             Thumb(video, Modifier.fillMaxSize())
+            if (focused && previews && PreviewPlayer.readyId == video.id) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx -> android.view.TextureView(ctx).also { PreviewPlayer.player(ctx).setVideoTextureView(it) } },
+                    onRelease = { tv -> PreviewPlayer.player(tv.context).clearVideoTextureView(tv) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             val badge = when { video.isLive -> "LIVE"; video.duration > 0 -> Fmt.duration(video.duration); else -> null }
             if (badge != null) Text(
-                badge, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                badge, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(RoundedCornerShape(6.dp))
-                    .background(if (video.isLive) Color(0xFFE5484D) else Color.Black.copy(alpha = 0.78f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    .background(if (video.isLive) Color(0xFFE5484D) else Color.Black.copy(alpha = 0.78f)).padding(horizontal = 7.dp, vertical = 2.dp),
             )
             if (progress > 0.02f) LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
-                color = Color(0xFFFF2D55), trackColor = Color.White.copy(alpha = 0.35f), drawStopIndicator = {}, gapSize = 0.dp,
+                progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(5.dp),
+                color = glow, trackColor = Color.White.copy(alpha = 0.35f), drawStopIndicator = {}, gapSize = 0.dp,
             )
         }
         Text(
-            video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            color = if (focused) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f), modifier = Modifier.padding(top = 8.dp),
+            video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (focused) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f), modifier = Modifier.padding(top = 10.dp),
         )
         Text(
             listOf(video.channelName, Fmt.views(video.views)).filter { it.isNotBlank() }.joinToString(" • "),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -120,9 +146,9 @@ fun VideoRowSection(
     onClick: (Int, Video) -> Unit,
 ) {
     if (videos.isEmpty()) return
-    Column(Modifier.padding(top = 18.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+    Column(Modifier.padding(top = 22.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 6.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             itemsIndexed(videos, key = { i, v -> "$i${v.id}" }) { i, v ->
                 VideoCard(v, progress = progress(v), focusRequester = if (i == 0) firstFocus else null) { onClick(i, v) }
             }

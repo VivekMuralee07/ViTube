@@ -56,14 +56,14 @@ import com.vitube.tv.player.TvNow
 
 /** Progress bar with gaps at chapter starts and a marker where you're seeking to. */
 @Composable
-fun ChapterBar(position: Long, duration: Long, chapters: List<Chapter>, seekTo: Long?, modifier: Modifier) {
+fun ChapterBar(position: Long, duration: Long, chapters: List<Chapter>, seekTo: Long?, modifier: Modifier, color: Color = Color(0xFFFF2D55)) {
     Canvas(modifier.height(10.dp)) {
         val h = size.height; val r = CornerRadius(h / 2)
         val starts = chapters.map { it.startSec * 1000L }.filter { it in 1 until duration }
         drawRoundRect(Color.White.copy(alpha = 0.25f), size = size, cornerRadius = r)
         if (duration > 0) {
             val played = size.width * (position.toFloat() / duration).coerceIn(0f, 1f)
-            drawRoundRect(Color(0xFFFF2D55), size = Size(played, h), cornerRadius = r)
+            drawRoundRect(color, size = Size(played, h), cornerRadius = r)
             // chapter gaps
             starts.forEach { s -> val x = size.width * s / duration; drawRect(Color.Black, Offset(x - 2f, 0f), Size(4f, h)) }
             seekTo?.let { t ->

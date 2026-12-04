@@ -134,9 +134,10 @@ fun TvUi() {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val top = stack.lastOrNull()
                 if (top == null) {
-                    Row(Modifier.fillMaxSize()) {
-                        Rail(tab) { tab = it }
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                    // The side menu slides out over the screen (content doesn't move) when you press left.
+                    var railOpen by remember { mutableStateOf(false) }
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().padding(start = RAIL_COLLAPSED)) {
                             when (tab) {
                                 Tab.HOME -> HomeScreen()
                                 Tab.SEARCH -> SearchScreen()
@@ -147,6 +148,10 @@ fun TvUi() {
                                 Tab.SETTINGS -> SettingsScreen()
                             }
                         }
+                        androidx.compose.animation.AnimatedVisibility(railOpen, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.5f), Color.Transparent), endX = 1400f)))
+                        }
+                        Rail(tab, railOpen, { railOpen = it }) { tab = it }
                     }
                 } else when (top) {
                     Overlay.Player -> PlayerScreen(onExit = { nav.back() })
@@ -156,6 +161,7 @@ fun TvUi() {
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp))
                 UpdateDialog()
                 CrashReport()
+                AccentUpdater()
                 var intro by remember { mutableStateOf(!Intro.shown) }
                 if (intro) AppIntro(
                     com.vitube.tv.R.drawable.logo_mark, listOf("Vi" to Color.White, "Tube" to Color(0xFFFF3B47), " TV" to Color.White.copy(alpha = 0.6f)),
@@ -166,36 +172,48 @@ fun TvUi() {
     }
 }
 
-/** Side menu: icons only, it widens with labels while you're on it. */
+private val RAIL_COLLAPSED = 84.dp
+
+/** Side menu: slim icons; it slides out with labels over the screen while you're on it. */
 @Composable
-private fun Rail(current: Tab, onSelect: (Tab) -> Unit) {
-    var hasFocus by remember { mutableStateOf(false) }
-    val width by animateDpAsState(if (hasFocus) 230.dp else 88.dp, label = "rail")
+private fun Rail(current: Tab, open: Boolean, onOpen: (Boolean) -> Unit, onSelect: (Tab) -> Unit) {
+    val width by animateDpAsState(if (open) 260.dp else RAIL_COLLAPSED, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 420f), label = "rail")
+    val glow = accent()
     Column(
         Modifier.width(width).fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(Color(0xFF16161C), Color(0xFF16161C).copy(alpha = if (hasFocus) 1f else 0.6f))))
-            .onFocusChanged { hasFocus = it.hasFocus }
-            .padding(vertical = 28.dp, horizontal = 16.dp),
+            .background(Brush.horizontalGradient(listOf(Color(0xFF14141A).copy(alpha = if (open) 0.98f else 0.9f), Color(0xFF14141A).copy(alpha = if (open) 0.92f else 0.55f))))
+            .onFocusChanged { onOpen(it.hasFocus) }
+            .padding(vertical = 26.dp, horizontal = 14.dp),
     ) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.size(52.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.size(52.dp))
+            androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                Text(
+                    androidx.compose.ui.text.buildAnnotatedString { append("  Vi"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B47))); append("Tube"); pop() },
+                    style = MaterialTheme.typography.headlineSmall, maxLines = 1,
+                )
+            }
+        }
         Spacer(Modifier.height(20.dp))
-        Tab.entries.forEach { t -> RailItem(t, t == current, hasFocus) { onSelect(t) } }
+        Tab.entries.forEach { t -> RailItem(t, t == current, open, glow) { onSelect(t) } }
     }
 }
 
 @Composable
-private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
+private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, glow: Color, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(
         Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (focused) Color.White else if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .background(if (focused) Color.White else if (selected) glow.copy(alpha = 0.35f) else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .remoteClick(onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF111111) else if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
         Icon(t.icon, t.label, tint = c, modifier = Modifier.size(26.dp))
-        if (expanded) Text("   " + t.label, color = c, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        androidx.compose.animation.AnimatedVisibility(expanded, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally(), exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally()) {
+            Text("   " + t.label, color = c, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        }
     }
 }
 
