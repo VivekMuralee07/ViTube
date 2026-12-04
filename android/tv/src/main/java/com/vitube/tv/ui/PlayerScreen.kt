@@ -237,9 +237,12 @@ fun PlayerScreen(onExit: () -> Unit) {
                         }
                     }
                     3 -> Row(Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val qs = listOf(0) + (cur?.qualities ?: emptyList())
+                        val qs = (listOf(0) + (cur?.qualities ?: emptyList())).let { l ->
+                            // 1080p Enhanced sits just above plain 1080p.
+                            if (TvPlayer.hasEnhanced()) l.flatMap { if (it == 1080) listOf(com.vitube.app.player.DashBuilder.ENHANCED_1080, 1080) else listOf(it) } else l
+                        }
                         qs.forEachIndexed { i, q ->
-                            TvButton(TvPlayer.qualityLabel(q) + if (q >= 2160) " 4K" else "", selected = q == (cur?.quality ?: 0), focusRequester = if (i == 0) panelFocus else null) {
+                            TvButton(TvPlayer.qualityLabel(q) + if (q >= 2160) " 4K" else "", icon = if (q == com.vitube.app.player.DashBuilder.ENHANCED_1080) Icons.Default.HighQuality else null, selected = q == (cur?.quality ?: 0), focusRequester = if (i == 0) panelFocus else null) {
                                 TvPlayer.setQuality(q); panel = 0
                             }
                         }

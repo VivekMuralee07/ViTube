@@ -479,7 +479,12 @@ fun ChannelScreen(id: String) {
 }
 
 // ───────── Settings ─────────
-private val QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480)
+private val QUALITIES = listOf(0, 2160, 1440, com.vitube.app.player.DashBuilder.ENHANCED_1080, 1080, 720, 480)
+private fun qualitySetting(q: Int) = when {
+    q <= 0 -> "Auto"
+    q == com.vitube.app.player.DashBuilder.ENHANCED_1080 -> "1080p Enhanced (highest bitrate, never drops)"
+    else -> "Up to ${q}p" + if (q >= 2160) " (4K)" else ""
+}
 private val REGIONS = listOf("" to "Automatic", "IN" to "India", "US" to "United States", "GB" to "United Kingdom", "CA" to "Canada", "AU" to "Australia", "AE" to "UAE", "SG" to "Singapore")
 
 @Composable
@@ -493,13 +498,13 @@ fun SettingsScreen() {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 32.dp, bottom = 8.dp)) }
         item { SettingRow("Phone link", "Play on TV from your phone, and keep your library in sync (code ${PhoneLink.code})", focus) { nav.phoneImport() } }
         item {
-            SettingRow("Video quality on Wi-Fi / Ethernet", if (data.maxQuality <= 0) "Auto" else "Up to ${data.maxQuality}p" + if (data.maxQuality >= 2160) " (4K)" else "") {
+            SettingRow("Video quality on Wi-Fi / Ethernet", qualitySetting(data.maxQuality)) {
                 val i = QUALITIES.indexOf(data.maxQuality).coerceAtLeast(0)
                 store.edit { it.copy(maxQuality = QUALITIES[(i + 1) % QUALITIES.size]) }
             }
         }
         item {
-            SettingRow("Video quality on a mobile hotspot", (if (data.maxQualityMetered <= 0) "Auto" else "Up to ${data.maxQualityMetered}p") + " · saves data") {
+            SettingRow("Video quality on a mobile hotspot", qualitySetting(data.maxQualityMetered) + " · saves data") {
                 val i = QUALITIES.indexOf(data.maxQualityMetered).coerceAtLeast(0)
                 store.edit { it.copy(maxQualityMetered = QUALITIES[(i + 1) % QUALITIES.size]) }
             }
