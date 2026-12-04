@@ -86,7 +86,7 @@ class AudioDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             val total = Uri.parse(audio.content).getQueryParameter("clen")?.toLongOrNull()
             tmp.outputStream().use { out ->
                 if (total == null) {
-                    client.newCall(Request.Builder().url(audio.content).header("User-Agent", NetworkDownloader.USER_AGENT).build()).execute().use { r ->
+                    client.newCall(Request.Builder().url(audio.content).header("User-Agent", com.vitube.app.data.PlayerFallback.userAgentFor(audio.content) ?: NetworkDownloader.USER_AGENT).build()).execute().use { r ->
                         if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
                         r.body.byteStream().copyTo(out)
                     }
@@ -95,7 +95,7 @@ class AudioDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                     var last = 0L
                     while (pos < total) {
                         val end = minOf(total, pos + 2L * 1024 * 1024) - 1
-                        client.newCall(Request.Builder().url("${audio.content}&range=$pos-$end").header("User-Agent", NetworkDownloader.USER_AGENT).build()).execute().use { r ->
+                        client.newCall(Request.Builder().url("${audio.content}&range=$pos-$end").header("User-Agent", com.vitube.app.data.PlayerFallback.userAgentFor(audio.content) ?: NetworkDownloader.USER_AGENT).build()).execute().use { r ->
                             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
                             val b = r.body.bytes()
                             if (b.isEmpty()) throw java.io.IOException("Empty response")

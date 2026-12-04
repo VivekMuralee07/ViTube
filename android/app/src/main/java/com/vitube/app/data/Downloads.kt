@@ -340,7 +340,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (total != null && already == total) { onProgress(1f); return }
         java.io.FileOutputStream(dest, already > 0).use { out ->
             if (total == null) {
-                client.newCall(Request.Builder().url(url).header("User-Agent", NetworkDownloader.USER_AGENT).build()).execute().use { res ->
+                client.newCall(Request.Builder().url(url).header("User-Agent", com.vitube.app.data.PlayerFallback.userAgentFor(url) ?: NetworkDownloader.USER_AGENT).build()).execute().use { res ->
                     if (!res.isSuccessful) error("HTTP ${res.code}")
                     res.body.byteStream().copyTo(out)
                 }
@@ -351,7 +351,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val chunk = 5L * 1024 * 1024
             while (pos < total) {
                 val end = minOf(total, pos + chunk) - 1
-                val req = Request.Builder().url("$url&range=$pos-$end").header("User-Agent", NetworkDownloader.USER_AGENT).build()
+                val req = Request.Builder().url("$url&range=$pos-$end").header("User-Agent", com.vitube.app.data.PlayerFallback.userAgentFor(url) ?: NetworkDownloader.USER_AGENT).build()
                 client.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) throw java.io.IOException("HTTP ${res.code}")
                     val bytes = res.body.bytes()
