@@ -1,9 +1,7 @@
 package com.vitube.app.data
 
-import com.grack.nanojson.JsonArray
-import com.grack.nanojson.JsonObject
-import com.grack.nanojson.JsonParser
-import com.grack.nanojson.JsonWriter
+import org.json.JSONArray
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
@@ -78,7 +76,7 @@ object PlayerFallback {
         throw last ?: IllegalStateException("No player response")
     }
 
-    private fun post(c: Client, url: String, body: JsonObject, visitor: String?): JsonObject {
+    private fun post(c: Client, url: String, body: JSONObject, visitor: String?): JSONObject {
         val headers = buildMap<String, List<String>> {
             put("User-Agent", listOf(c.userAgent))
             put("X-YouTube-Client-Name", listOf(c.id.toString()))
@@ -86,89 +84,89 @@ object PlayerFallback {
             put("Origin", listOf("https://www.youtube.com"))
             if (visitor != null) put("X-Goog-Visitor-Id", listOf(visitor))
         }
-        val bytes = JsonWriter.string(body).toByteArray()
+        val bytes = body.toString().toByteArray()
         val res = NewPipe.getDownloader().postWithContentTypeJson(url, headers, bytes)
         if (res.responseCode() !in 200..299) error("Player request failed (${res.responseCode()})")
-        return JsonParser.`object`().from(res.responseBody())
+        return JSONObject(res.responseBody())
     }
 
-    private fun context(c: Client, visitor: String?): JsonObject {
+    private fun context(c: Client, visitor: String?): JSONObject {
         val loc = NewPipe.getPreferredLocalization()
         val country = NewPipe.getPreferredContentCountry()
-        val client = JsonObject().apply {
+        val client = JSONObject().apply {
             put("clientName", c.name); put("clientVersion", c.version); put("userAgent", c.userAgent)
             put("hl", loc.localizationCode); put("gl", country.countryCode)
-            c.extra.forEach { (k, v) -> put(k, v) }
+            c.extra.forEach { (k, v) -> put(k, v as Any) }
             if (visitor != null) put("visitorData", visitor)
         }
-        return JsonObject().apply { put("client", client) }
+        return JSONObject().apply { put("client", client) }
     }
 
     private fun fetch(c: Client, id: String): StreamInfo {
         val visitor = runCatching {
-            post(c, "${c.host}/youtubei/v1/visitor_id?prettyPrint=false", JsonObject().apply { put("context", context(c, null)) }, null)
-                .getObject("responseContext").getString("visitorData")
+            post(c, "${c.host}/youtubei/v1/visitor_id?prettyPrint=false", JSONObject().apply { put("context", context(c, null)) }, null)
+                .obj("responseContext").str("visitorData")
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        val body = JsonObject().apply {
+        val body = JSONObject().apply {
             put("context", context(c, visitor))
             put("videoId", id)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
-            val playback = JsonObject().apply { put("html5Preference", "HTML5_PREF_WANTS") }
-            if (c.needsJsPlayer) playback.put("signatureTimestamp", YoutubeJavaScriptPlayerManager.getSignatureTimestamp(id))
-            put("playbackContext", JsonObject().apply { put("contentPlaybackContext", playback) })
+            val playback = JSONObject().apply { put("html5Preference", "HTML5_PREF_WANTS") }
+            if (c.needsJsPlayer) playback.put("signatureTimestamp", YoutubeJavaScriptPlayerManager.getSignatureTimestamp(id).toInt())
+            put("playbackContext", JSONObject().apply { put("contentPlaybackContext", playback) })
         }
         val player = post(c, "${c.host}/youtubei/v1/player?prettyPrint=false", body, visitor)
-        val status = player.getObject("playabilityStatus")
-        if (!status.getString("status", "").equals("OK", true)) {
-            error("${c.name}: ${status.getString("status")} ${status.getString("reason").orEmpty()}")
+        val status = player.obj("playabilityStatus")
+        if (!status.str("status").orEmpty().equals("OK", true)) {
+            error("${c.name}: ${status.str("status")} ${status.str("reason").orEmpty()}")
         }
-        val details = player.getObject("videoDetails")
-        if (details.getString("videoId") != id) error("${c.name}: wrong video returned")
-        val data = player.getObject("streamingData")
+        val details = player.obj("videoDetails")
+        if (details.str("videoId") != id) error("${c.name}: wrong video returned")
+        val data = player.obj("streamingData")
 
-        val live = details.getBoolean("isLive", false) || details.getBoolean("isLiveContent", false) && data.has("hlsManifestUrl")
+        val live = details.optBoolean("isLive", false) || details.optBoolean("isLiveContent", false) && data.has("hlsManifestUrl")
         val info = StreamInfo(
             ServiceList.YouTube.serviceId, "https://www.youtube.com/watch?v=$id", "https://www.youtube.com/watch?v=$id",
-            if (live) StreamType.LIVE_STREAM else StreamType.VIDEO_STREAM, id, details.getString("title").orEmpty(), 0,
+            if (live) StreamType.LIVE_STREAM else StreamType.VIDEO_STREAM, id, details.str("title").orEmpty(), 0,
         )
-        info.duration = details.getString("lengthSeconds")?.toLongOrNull() ?: 0L
-        info.viewCount = details.getString("viewCount")?.toLongOrNull() ?: -1L
-        info.uploaderName = details.getString("author").orEmpty()
-        details.getString("channelId")?.let { info.uploaderUrl = "https://www.youtube.com/channel/$it" }
-        info.description = Description(details.getString("shortDescription").orEmpty(), Description.PLAIN_TEXT)
-        info.thumbnails = details.getObject("thumbnail").getArray("thumbnails").objects().mapNotNull { t ->
-            val url = t.getString("url") ?: return@mapNotNull null
-            val h = t.getInt("height", -1)
-            Image(url, h, t.getInt("width", -1), Image.ResolutionLevel.fromHeight(h))
+        info.duration = details.str("lengthSeconds")?.toLongOrNull() ?: 0L
+        info.viewCount = details.str("viewCount")?.toLongOrNull() ?: -1L
+        info.uploaderName = details.str("author").orEmpty()
+        details.str("channelId")?.let { info.uploaderUrl = "https://www.youtube.com/channel/$it" }
+        info.description = Description(details.str("shortDescription").orEmpty(), Description.PLAIN_TEXT)
+        info.thumbnails = details.obj("thumbnail").arr("thumbnails").objects().mapNotNull { t ->
+            val url = t.str("url") ?: return@mapNotNull null
+            val h = t.optInt("height", -1)
+            Image(url, h, t.optInt("width", -1), Image.ResolutionLevel.fromHeight(h))
         }
-        data.getString("hlsManifestUrl")?.let { info.hlsUrl = it }
+        data.str("hlsManifestUrl")?.let { info.hlsUrl = it }
 
         val muxed = mutableListOf<VideoStream>()
         val videoOnly = mutableListOf<VideoStream>()
         val audio = mutableListOf<AudioStream>()
-        (data.getArray("formats").objects().map { it to false } + data.getArray("adaptiveFormats").objects().map { it to true })
+        (data.arr("formats").objects().map { it to false } + data.arr("adaptiveFormats").objects().map { it to true })
             .forEach { (f, adaptive) ->
                 runCatching {
                     val itag = f.getInt("itag")
                     if (!ItagItem.isSupported(itag)) return@runCatching
                     val url = streamUrl(f, id, c.needsJsPlayer) ?: return@runCatching
                     val item = itemFor(f, itag)
-                    val mime = f.getString("mimeType").orEmpty()
+                    val mime = f.str("mimeType").orEmpty()
                     if (mime.startsWith("audio")) {
-                        val track = f.getObject("audioTrack")
+                        val track = f.obj("audioTrack")
                         audio += AudioStream.Builder()
                             .setId(itag.toString()).setContent(url, true).setMediaFormat(item.mediaFormat)
-                            .setAverageBitrate(f.getInt("averageBitrate", f.getInt("bitrate", 0)) / 1000)
-                            .setAudioTrackId(track.getString("id")).setAudioTrackName(track.getString("displayName"))
-                            .setAudioLocale(track.getString("id")?.substringBefore('.')?.let { Locale.forLanguageTag(it) })
-                            .setAudioTrackType(if (track.getBoolean("audioIsDefault", true)) AudioTrackType.ORIGINAL else null)
+                            .setAverageBitrate(f.optInt("averageBitrate", f.optInt("bitrate", 0)) / 1000)
+                            .setAudioTrackId(track.str("id")).setAudioTrackName(track.str("displayName"))
+                            .setAudioLocale(track.str("id")?.substringBefore('.')?.let { Locale.forLanguageTag(it) })
+                            .setAudioTrackType(if (track.optBoolean("audioIsDefault", true)) AudioTrackType.ORIGINAL else null)
                             .setItagItem(item).build()
                     } else {
                         val stream = VideoStream.Builder()
                             .setId(itag.toString()).setContent(url, true).setMediaFormat(item.mediaFormat)
-                            .setIsVideoOnly(adaptive).setResolution(f.getString("qualityLabel") ?: "${item.height}p")
+                            .setIsVideoOnly(adaptive).setResolution(f.str("qualityLabel") ?: "${item.height}p")
                             .setItagItem(item).build()
                         if (adaptive) videoOnly += stream else muxed += stream
                     }
@@ -179,12 +177,12 @@ object PlayerFallback {
         info.videoOnlyStreams = videoOnly
         info.audioStreams = audio
 
-        info.subtitles = player.getObject("captions").getObject("playerCaptionsTracklistRenderer").getArray("captionTracks")
+        info.subtitles = player.obj("captions").obj("playerCaptionsTracklistRenderer").arr("captionTracks")
             .objects().mapNotNull { t ->
                 runCatching {
-                    val base = t.getString("baseUrl") ?: return@runCatching null
-                    val lang = t.getString("languageCode") ?: return@runCatching null
-                    val auto = t.getString("kind") == "asr"
+                    val base = t.str("baseUrl") ?: return@runCatching null
+                    val lang = t.str("languageCode") ?: return@runCatching null
+                    val auto = t.str("kind") == "asr"
                     SubtitlesStream.Builder()
                         .setId("$lang${if (auto) "-auto" else ""}")
                         .setContent(base.replace(Regex("&fmt=[^&]*"), "") + "&fmt=ttml", true)
@@ -194,32 +192,32 @@ object PlayerFallback {
         return info
     }
 
-    private fun itemFor(f: JsonObject, itag: Int): ItagItem {
+    private fun itemFor(f: JSONObject, itag: Int): ItagItem {
         val item = ItagItem(ItagItem.getItag(itag))
-        f.getInt("bitrate", 0).takeIf { it > 0 }?.let { item.bitrate = it }
-        f.getInt("width", 0).takeIf { it > 0 }?.let { item.width = it }
-        f.getInt("height", 0).takeIf { it > 0 }?.let { item.height = it }
-        f.getInt("fps", 0).takeIf { it > 0 }?.let { item.fps = it }
-        f.getObject("initRange").let { r -> r.getString("start")?.toIntOrNull()?.let { item.initStart = it }; r.getString("end")?.toIntOrNull()?.let { item.initEnd = it } }
-        f.getObject("indexRange").let { r -> r.getString("start")?.toIntOrNull()?.let { item.indexStart = it }; r.getString("end")?.toIntOrNull()?.let { item.indexEnd = it } }
-        f.getString("quality")?.let { item.quality = it }
-        Regex("codecs=\"([^\"]+)\"").find(f.getString("mimeType").orEmpty())?.let { item.codec = it.groupValues[1] }
-        f.getString("audioSampleRate")?.toIntOrNull()?.let { item.sampleRate = it }
-        f.getInt("audioChannels", 0).takeIf { it > 0 }?.let { item.audioChannels = it }
-        f.getString("contentLength")?.toLongOrNull()?.let { item.contentLength = it }
-        f.getString("approxDurationMs")?.toLongOrNull()?.let { item.approxDurationMs = it }
-        f.getObject("audioTrack").let { t ->
-            t.getString("id")?.let { item.audioTrackId = it }
-            t.getString("displayName")?.let { item.audioTrackName = it }
+        f.optInt("bitrate", 0).takeIf { it > 0 }?.let { item.bitrate = it }
+        f.optInt("width", 0).takeIf { it > 0 }?.let { item.width = it }
+        f.optInt("height", 0).takeIf { it > 0 }?.let { item.height = it }
+        f.optInt("fps", 0).takeIf { it > 0 }?.let { item.fps = it }
+        f.obj("initRange").let { r -> r.str("start")?.toIntOrNull()?.let { item.initStart = it }; r.str("end")?.toIntOrNull()?.let { item.initEnd = it } }
+        f.obj("indexRange").let { r -> r.str("start")?.toIntOrNull()?.let { item.indexStart = it }; r.str("end")?.toIntOrNull()?.let { item.indexEnd = it } }
+        f.str("quality")?.let { item.quality = it }
+        Regex("codecs=\"([^\"]+)\"").find(f.str("mimeType").orEmpty())?.let { item.codec = it.groupValues[1] }
+        f.str("audioSampleRate")?.toIntOrNull()?.let { item.sampleRate = it }
+        f.optInt("audioChannels", 0).takeIf { it > 0 }?.let { item.audioChannels = it }
+        f.str("contentLength")?.toLongOrNull()?.let { item.contentLength = it }
+        f.str("approxDurationMs")?.toLongOrNull()?.let { item.approxDurationMs = it }
+        f.obj("audioTrack").let { t ->
+            t.str("id")?.let { item.audioTrackId = it }
+            t.str("displayName")?.let { item.audioTrackName = it }
         }
         return item
     }
 
     /** The format's URL, deciphering the signature first for clients that need it. */
-    private fun streamUrl(f: JsonObject, id: String, jsPlayer: Boolean): String? {
-        var url = f.getString("url")
+    private fun streamUrl(f: JSONObject, id: String, jsPlayer: Boolean): String? {
+        var url = f.str("url")
         if (url == null) {
-            val cipher = f.getString("signatureCipher") ?: f.getString("cipher") ?: return null
+            val cipher = f.str("signatureCipher") ?: f.str("cipher") ?: return null
             val params = cipher.split('&').associate { p -> p.substringBefore('=') to URLDecoder.decode(p.substringAfter('=', ""), "UTF-8") }
             val base = params["url"] ?: return null
             val s = params["s"] ?: return null
@@ -229,5 +227,8 @@ object PlayerFallback {
         return runCatching { YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(id, url) }.getOrDefault(url)
     }
 
-    private fun JsonArray.objects(): List<JsonObject> = filterIsInstance<JsonObject>()
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+    private fun JSONObject.obj(key: String): JSONObject = optJSONObject(key) ?: JSONObject()
+    private fun JSONObject.arr(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
+    private fun JSONObject.str(key: String): String? = if (isNull(key)) null else opt(key)?.toString()
 }
