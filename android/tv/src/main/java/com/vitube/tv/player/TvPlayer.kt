@@ -122,7 +122,7 @@ object TvPlayer {
                 val qualities = DashBuilder.qualities(info)
                 // Separate cap on a mobile hotspot (metered network) to save data.
                 val wanted = quality ?: if (isMetered()) d.maxQualityMetered else d.maxQuality
-                val q = if (wanted <= 0) 0 else qualities.firstOrNull { it <= wanted } ?: qualities.lastOrNull() ?: 0
+                val q = resolveQuality(wanted, qualities, info)
                 val related = YouTube.related(info).filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort }
                 val audioOnly = _now.value?.audioOnly == true
                 _now.value = (_now.value ?: TvNow(full)).copy(video = full, info = info, related = related, loading = false, error = null, qualities = qualities, quality = q, chapters = YouTube.chapters(info))
@@ -217,7 +217,21 @@ object TvPlayer {
         load(cur.video, player.currentPosition, quality = q)
     }
 
-    fun qualityLabel(q: Int) = if (q <= 0) "Auto" else "${q}p"
+    /** Quality to use for a wanted setting (0 = Auto; 1080p Enhanced falls back to plain 1080p or lower if the video has no such stream). */
+    private fun resolveQuality(wanted: Int, qualities: List<Int>, info: org.schabi.newpipe.extractor.stream.StreamInfo): Int = when {
+        wanted <= 0 -> 0
+        wanted == DashBuilder.ENHANCED_1080 && DashBuilder.enhanced1080(info) != null -> DashBuilder.ENHANCED_1080
+        else -> { val cap = if (wanted == DashBuilder.ENHANCED_1080) 1080 else wanted; qualities.firstOrNull { it <= cap } ?: qualities.lastOrNull() ?: 0 }
+    }
+
+    /** 1080p Enhanced: the highest-bitrate 1080p stream this TV decodes in hardware, always at full quality (no dropping). */
+    fun hasEnhanced(): Boolean = _now.value?.info?.let { DashBuilder.enhanced1080(it) } != null
+
+    fun qualityLabel(q: Int) = when {
+        q <= 0 -> "Auto"
+        q == DashBuilder.ENHANCED_1080 -> "1080p Enhanced"
+        else -> "${q}p"
+    }
 
     fun nextVideo(): Video? {
         val cur = _now.value ?: return null
