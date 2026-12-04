@@ -31,10 +31,11 @@ import com.vitube.app.ui.components.Loading
 import com.vitube.app.ui.components.VideoCard
 import com.vitube.app.ui.components.rememberFilter
 
-/** Topics: YouTube's own charts where available, otherwise a popular search. */
-private val TOPICS = YouTube.kiosks.map { it.first to it.second } + listOf(
-    "q:news today" to "News", "q:sports highlights" to "Sports", "q:science explained" to "Learning", "q:technology review" to "Tech",
-)
+/** Topics (each built from searches about that topic, see Topics) and Podcasts; the ones you watch most first. */
+private val TOPICS by lazy {
+    val history = com.vitube.app.ViTubeApp.instance.library.state.value.history.map { it.video }
+    com.vitube.app.data.Topics.ranked(history).map { "t:" + it.id to it.title }.let { t -> t.take(2) + ("podcasts" to "Podcasts") + t.drop(2) }
+}
 
 @Composable
 fun ExploreScreen() {
@@ -48,8 +49,11 @@ fun ExploreScreen() {
         videos = null
         error = null
         runCatching {
-            if (selected.startsWith("q:")) YouTube.search(selected.removePrefix("q:"), SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video }
-            else YouTube.kiosk(selected)
+            when {
+                selected == "podcasts" -> com.vitube.app.data.Podcasts.latest(40)
+                selected.startsWith("t:") -> com.vitube.app.data.Topics.all.first { "t:" + it.id == selected }.let { com.vitube.app.data.Topics.videos(it, 40) }
+                else -> YouTube.search(selected.removePrefix("q:"), SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video }
+            }
         }.onSuccess { videos = it }.onFailure { error = it.message ?: "Failed to load" }
     }
 

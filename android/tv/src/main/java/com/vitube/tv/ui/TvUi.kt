@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -88,7 +89,7 @@ val openVideo = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), SUBS("Subscriptions", Icons.Default.Subscriptions),
-    MUSIC("Music", Icons.Default.MusicNote), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings),
+    MUSIC("Music", Icons.Default.MusicNote), PODCASTS("Podcasts", Icons.Default.Mic), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings),
 }
 
 @Composable
@@ -141,6 +142,7 @@ fun TvUi() {
                                 Tab.SEARCH -> SearchScreen()
                                 Tab.SUBS -> SubscriptionsScreen()
                                 Tab.MUSIC -> MusicScreen()
+                                Tab.PODCASTS -> PodcastsScreen()
                                 Tab.LIBRARY -> LibraryScreen()
                                 Tab.SETTINGS -> SettingsScreen()
                             }
@@ -176,7 +178,7 @@ private fun Rail(current: Tab, onSelect: (Tab) -> Unit) {
             .padding(vertical = 28.dp, horizontal = 16.dp),
     ) {
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.size(52.dp))
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(20.dp))
         Tab.entries.forEach { t -> RailItem(t, t == current, hasFocus) { onSelect(t) } }
     }
 }
@@ -185,10 +187,10 @@ private fun Rail(current: Tab, onSelect: (Tab) -> Unit) {
 private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if (focused) Color.White else if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
-            .remoteClick(onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+            .remoteClick(onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF111111) else if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant

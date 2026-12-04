@@ -34,7 +34,7 @@ object TvFeed {
             coroutineScope {
                 val a = async { loadRecs(force) }
                 val b = async { loadSubs(force) }
-                val c = async { if (force || charts.value.isEmpty()) loadCharts() }
+                val c = async { if (force || charts.value.isEmpty() || System.currentTimeMillis() - chartsAt > 30 * 60_000) loadCharts() }
                 a.await(); b.await(); c.await()
             }
         } finally { _loading.value = false }
@@ -67,9 +67,9 @@ object TvFeed {
         val lists = coroutineScope {
             seeds.map { s ->
                 async {
-                    related[s.id] ?: sem.withPermit {
-                        runCatching { YouTube.related(YouTube.stream(s.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList())
-                    }.also { if (it.isNotEmpty()) related[s.id] = it }
+                    // Only on-topic related videos (see Relevance).
+                    related[s.id] ?: sem.withPermit { runCatching { com.vitube.app.data.Relevance.relatedFor(s, watchedVideos) }.getOrDefault(emptyList()) }
+                        .also { if (it.isNotEmpty()) related[s.id] = it }
                 }
             }.map { it.await() }
         }
@@ -100,12 +100,23 @@ object TvFeed {
             .onFailure { if (subscriptions.value == null) subscriptions.value = emptyList() }
     }
 
+    private var chartsAt = 0L
+
+    /**
+     * Category rows (Cricket, Tech, Science, Gaming …), the ones you watch most first, plus the
+     * latest podcast episodes. Each row really is about its topic (built from topic searches).
+     */
     private suspend fun loadCharts() {
+        val history = TvApp.instance.store.data.history.map { it.video }
+        val topics = com.vitube.app.data.Topics.ranked(history).take(10)
         val out = coroutineScope {
-            YouTube.kiosks.filter { it.first != "live" }.map { (id, title) ->
-                async { title to runCatching { YouTube.kiosk(id).filterNot { it.isShort } }.getOrDefault(emptyList()) }
-            }.map { it.await() }
+            val rows = async { com.vitube.app.data.Topics.rows(topics) }
+            val pods = async { runCatching { com.vitube.app.data.Podcasts.latest(25) }.getOrDefault(emptyList()) }
+            val r = rows.await().toMutableList()
+            val p = pods.await()
+            if (p.isNotEmpty()) r.add(minOf(2, r.size), "Podcasts" to p)
+            r
         }
-        charts.value = out.filter { it.second.isNotEmpty() }
+        if (out.isNotEmpty()) { charts.value = out; chartsAt = System.currentTimeMillis() }
     }
 }

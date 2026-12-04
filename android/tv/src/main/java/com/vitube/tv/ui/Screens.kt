@@ -159,7 +159,7 @@ fun HomeScreen() {
         }
         charts.forEachIndexed { ci, (title, videos) ->
             item(key = "chart$title") {
-                VideoRowSection("Trending · $title", videos.take(25), firstFocus = if (firstRow == "charts" && ci == 0) focus else null) { i, _ -> nav.play(videos[i], videos) }
+                VideoRowSection(title, videos.take(25), firstFocus = if (firstRow == "charts" && ci == 0) focus else null) { i, _ -> nav.play(videos[i], videos) }
             }
         }
         if (recs.size > 30) item { VideoRowSection("More for you", recs.drop(30)) { i, _ -> nav.play(recs[30 + i], recs) } }

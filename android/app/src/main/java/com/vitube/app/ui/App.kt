@@ -222,6 +222,7 @@ fun ViTubeAppUi(inPip: Boolean) {
                 composable("home") { HomeScreen() }
                 composable("subscriptions") { SubscriptionsScreen() }
                 composable("explore") { ExploreScreen() }
+                composable("podcasts") { PodcastsScreen() }
                 composable("library") { LibraryScreen() }
                 composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
                 composable("music") { com.vitube.app.ui.screens.MusicScreen() }

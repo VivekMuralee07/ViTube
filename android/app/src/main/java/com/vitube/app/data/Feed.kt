@@ -109,18 +109,19 @@ object Discover {
             val seeds = (history.take(30).shuffled().take(3) + feed.filterNot { it.isShort }.take(60).shuffled().take(2)).distinctBy { it.id }
             val seedIds = seeds.map { it.id }.toSet()
             val queries = topics(history, channels, 3)
-            val kiosks = YouTube.kiosks.map { it.first }.filter { it != "live" }.shuffled().take(2)
+            // Two of your favourite topics (YouTube's per-category trending pages now return a mixed list).
+            val topics = Topics.ranked(history).take(4).shuffled().take(2)
             val sem = kotlinx.coroutines.sync.Semaphore(4)
             val buckets = kotlinx.coroutines.coroutineScope {
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<Video>>>()
                 seeds.forEach { seed ->
-                    jobs += async { sem.withPermit { runCatching { YouTube.related(YouTube.stream(seed.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
+                    jobs += async { sem.withPermit { runCatching { Relevance.relatedFor(seed, history) }.getOrDefault(emptyList()) } }
                 }
                 queries.forEach { q ->
                     jobs += async { sem.withPermit { runCatching { YouTube.search(q, SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
                 }
-                kiosks.forEach { k ->
-                    jobs += async { sem.withPermit { runCatching { YouTube.kiosk(k).shuffled().take(15) }.getOrDefault(emptyList()) } }
+                topics.forEach { t ->
+                    jobs += async { sem.withPermit { runCatching { Topics.videos(t).shuffled().take(15) }.getOrDefault(emptyList()) } }
                 }
                 jobs.map { it.await() }
             }
@@ -177,7 +178,7 @@ object WatchedRecs {
                 seeds.map { seed ->
                     async {
                         related[seed.id] ?: sem.withPermit {
-                            runCatching { YouTube.related(YouTube.stream(seed.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList())
+                            runCatching { Relevance.relatedFor(seed, history) }.getOrDefault(emptyList())
                         }.also { if (it.isNotEmpty()) related[seed.id] = it }
                     }
                 }.map { it.await() }
