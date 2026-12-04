@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.vitube.tv.ui
 
 import android.app.Activity
@@ -55,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.draw.clipToBounds
@@ -185,7 +189,26 @@ private fun HomeRows(
     because: List<Pair<String, List<Video>>>, s: List<Video>, charts: List<Pair<String, List<Video>>>, loading: Boolean,
 ) {
     val nav = LocalTvNav.current
-    LazyColumn(modifier.fillMaxWidth().clipToBounds(), contentPadding = PaddingValues(bottom = 64.dp)) {
+    // The selected row moves to the top of the list, so the row above it is scrolled fully out of
+    // sight (instead of its titles peeking out under the title area); the top edge also fades.
+    val lead = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
+    val rowSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val snapToTop = remember(lead) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - lead
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalRowScroll provides rowSpec, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides snapToTop) {
+    LazyColumn(
+        modifier.fillMaxWidth().clipToBounds()
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, 12.dp.toPx() / size.height to Color.Black), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            },
+        // Room below the last row so it can move to the top too.
+        contentPadding = PaddingValues(bottom = 220.dp),
+    ) {
         if (firstRow == "welcome") item {
             TvMessage(
                 "Bring your library to the TV",
@@ -218,6 +241,7 @@ private fun HomeRows(
         // Shimmering placeholders while the rows are still loading.
         if (loading && charts.isEmpty()) items(2) { SkeletonRow() }
     }
+}
 }
 
 private fun greeting() = when (java.time.LocalTime.now().hour) {
