@@ -82,6 +82,9 @@ object TvPlayer {
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) onEnded() }
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                _captions.value = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf { t -> t.isNotEmpty() } }.joinToString("\n")
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) startTicker() }
             override fun onPlayerError(error: PlaybackException) {
                 val cur = _now.value ?: return
@@ -129,9 +132,8 @@ object TvPlayer {
                 val audioOnly = _now.value?.audioOnly == true
                 _now.value = (_now.value ?: TvNow(full)).copy(video = full, info = info, related = related, loading = false, error = null, qualities = qualities, quality = q, chapters = YouTube.chapters(info))
                 val src = withContext(Dispatchers.Default) { source(info, full, q, audioOnly) } ?: error("No playable stream found")
-                // Resume where you left off (songs always start from the beginning).
-                var start = startMs ?: 0L
-                if (startMs == null && !audioOnly && !isMusic(info, full)) d.progress[video.id]?.let { p -> if (p.positionMs > 10_000 && p.positionMs < p.durationMs - 20_000) start = p.positionMs }
+                // Opening a video starts it from the beginning; "Resume" passes the saved position.
+                val start = startMs ?: 0L
                 player.setMediaSource(src, start)
                 applyTracks(q > 0)
                 player.prepare()
@@ -252,6 +254,10 @@ object TvPlayer {
         val i = cur.queue.indexOfFirst { it.id == cur.video.id }
         if (i > 0) play(cur.queue[i - 1], cur.queue, audioOnly = cur.audioOnly) else player.seekTo(0)
     }
+
+    private val _captions = kotlinx.coroutines.flow.MutableStateFlow("")
+    /** Current caption text (drawn by the player screen: smaller and centred). */
+    val captions: kotlinx.coroutines.flow.StateFlow<String> = _captions
 
     /** "Cancel" on the Up next card: this video won't move on by itself. */
     var autoplayCancelledFor: String? = null

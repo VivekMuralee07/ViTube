@@ -55,6 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.KeyEventType
@@ -136,9 +139,9 @@ fun HomeScreen() {
 
     Box(Modifier.fillMaxSize().accentGlow(glow)) {
         shown?.let { v ->
-            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.66f).fillMaxHeight(0.7f)) {
+            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.6f).fillMaxHeight(0.62f)) {
                 androidx.compose.animation.Crossfade(v, animationSpec = androidx.compose.animation.core.tween(500), label = "backdrop") { b -> Thumb(b, Modifier.fillMaxSize()) }
-                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(bg, bg.copy(alpha = 0.55f), Color.Transparent), endX = 900f)))
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(bg, bg.copy(alpha = 0.8f), bg.copy(alpha = 0.35f), Color.Transparent), endX = 1100f)))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, bg.copy(alpha = 0.85f), bg))))
             }
         }
@@ -153,8 +156,9 @@ fun HomeScreen() {
 @Composable
 private fun HomeHero(v: Video?, loading: Boolean) {
     val glow = accent()
+    val nav = LocalTvNav.current
     Row(Modifier.fillMaxWidth().height(200.dp).padding(start = 48.dp, top = 28.dp, end = 48.dp)) {
-        Column(Modifier.fillMaxWidth(0.55f)) {
+        Column(Modifier.fillMaxWidth(0.5f)) {
             Text("${greeting()}  ·  No ads", style = MaterialTheme.typography.titleSmall, color = glow)
             if (v != null) {
                 Text(v.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
@@ -162,9 +166,12 @@ private fun HomeHero(v: Video?, loading: Boolean) {
                     listOfNotNull(v.channelName.ifBlank { null }, Fmt.views(v.views).ifBlank { null }, v.uploaded, Fmt.duration(v.duration).ifBlank { null }).joinToString("  •  "),
                     style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp),
                 )
+                // Resume: press ▲ from the row to reach it. Opening the card itself starts from the beginning.
                 val p = store.progressRatio(v.id)
-                if (p > 0.02f) Text("Resume · ${(p * 100).toInt()}% watched", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(top = 10.dp)
-                    .clip(RoundedCornerShape(50)).background(glow.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 4.dp))
+                if (p > 0.02f && p < 0.995f) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvButton("Resume · ${(p * 100).toInt()}% watched", Icons.Default.PlayArrow, selected = true) { nav.resume(v) }
+                    TvButton("Play from start", Icons.Default.Replay) { nav.play(v) }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -178,7 +185,7 @@ private fun HomeRows(
     because: List<Pair<String, List<Video>>>, s: List<Video>, charts: List<Pair<String, List<Video>>>, loading: Boolean,
 ) {
     val nav = LocalTvNav.current
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 64.dp)) {
+    LazyColumn(modifier.fillMaxWidth().clipToBounds(), contentPadding = PaddingValues(bottom = 64.dp)) {
         if (firstRow == "welcome") item {
             TvMessage(
                 "Bring your library to the TV",

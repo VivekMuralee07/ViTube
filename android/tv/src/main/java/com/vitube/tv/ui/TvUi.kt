@@ -74,6 +74,11 @@ class TvNav(private val stack: MutableList<Overlay>, val message: (String) -> Un
         TvPlayer.play(v, queue, startMs, music)
         if (stack.lastOrNull() != Overlay.Player) stack.add(Overlay.Player)
     }
+    /** Plays [v] from where you stopped watching it. */
+    fun resume(v: Video) {
+        val p = TvApp.instance.store.data.progress[v.id]
+        play(v, startMs = p?.positionMs?.takeIf { it > 5_000 && (p.durationMs <= 0 || it < p.durationMs - 3_000) } ?: 0L)
+    }
     fun channel(id: String) { if (id.isNotBlank()) stack.add(Overlay.Channel(id)) }
     fun phoneImport() = stack.add(Overlay.PhoneImport)
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
