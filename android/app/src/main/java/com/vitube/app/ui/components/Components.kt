@@ -169,6 +169,7 @@ fun Video.statsLine(): String = listOf(Fmt.views(views), Fmt.ago(uploadedAt, upl
 @Composable
 fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList()) {
     val nav = LocalNav.current
+    androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
     Column(Modifier.fillMaxWidth().clickable { nav.play(video, queue, queueTitle) }.padding(top = 4.dp, bottom = 16.dp)) {
         Thumbnail(video, Modifier.fillMaxWidth().padding(horizontal = 12.dp), corner = 18.dp)
         Row(Modifier.padding(start = 14.dp, top = 10.dp)) {
@@ -192,6 +193,7 @@ fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String
 @Composable
 fun VideoRow(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList(), highlighted: Boolean = false, onClick: (() -> Unit)? = null) {
     val nav = LocalNav.current
+    androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -241,7 +243,17 @@ fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
             )
             DropdownMenuItem(text = { Text("Save to playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { open = false; playlistDialog = true })
             DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = { open = false; shareVideo(context, video) })
-            DropdownMenuItem(text = { Text("Not interested") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { open = false; app.library.hideVideo(video.id); snackbar("Video hidden") })
+            DropdownMenuItem(text = { Text("Not interested") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = {
+                open = false; app.library.hideVideo(video.id); com.vitube.app.data.Signals.notInterested(video)
+                com.vitube.app.data.Discover.remove { it.id == video.id }; snackbar("Got it: fewer videos like this")
+            })
+            if (video.channelName.isNotBlank() || video.channelId.isNotBlank()) DropdownMenuItem(
+                text = { Text("Don't recommend channel") }, leadingIcon = { Icon(Icons.Default.Block, null) },
+                onClick = {
+                    open = false; com.vitube.app.data.Signals.blockChannel(video)
+                    val key = com.vitube.app.data.Signals.key(video)
+                    com.vitube.app.data.Discover.remove { com.vitube.app.data.Signals.key(it) == key }; snackbar("You won't be recommended ${video.channelName.ifBlank { "this channel" }}") },
+            )
             if (video.channelId.isNotBlank()) {
                 DropdownMenuItem(text = { Text("Block ${video.channelName.ifBlank { "channel" }}") }, leadingIcon = { Icon(Icons.Default.Block, null) }, onClick = {
                     open = false

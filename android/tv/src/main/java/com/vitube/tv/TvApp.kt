@@ -42,6 +42,7 @@ class TvApp : Application(), SingletonImageLoader.Factory {
         NewPipe.init(NetworkDownloader(http), Localization(lang, region), ContentCountry(region))
         // Ways past YouTube's "confirm you're not a bot" block: BotGuard tokens and mobile data.
         com.vitube.app.data.WebJs.init(this, http)
+        com.vitube.app.data.Signals.init(this)
         com.vitube.app.data.Cellular.init(this, http)
         TvPlayer.init(this)
     }

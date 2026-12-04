@@ -168,6 +168,12 @@ fun SettingsScreen() {
             item { Toggle("Pause watch history", null, s.pauseHistory) { v -> set { it.copy(pauseHistory = v) } } }
             item { Toggle("Pause search history", null, s.pauseSearchHistory) { v -> set { it.copy(pauseSearchHistory = v) } } }
             item { Entry(Icons.Default.Check, "Clear search history") { app.library.clearSearchHistory(); snackbar("Search history cleared") } }
+            item {
+                Entry(Icons.Default.Check, "Reset recommendation feedback") {
+                    com.vitube.app.data.Signals.reset(); com.vitube.app.data.Discover.invalidate()
+                    snackbar("Blocked channels and \"Not interested\" choices cleared")
+                }
+            }
             item { Entry(Icons.Default.Check, "Import, export & backup") { nav.go("import") } }
             item { Entry(Icons.Default.Check, "Reset all settings") { confirmReset = true } }
 

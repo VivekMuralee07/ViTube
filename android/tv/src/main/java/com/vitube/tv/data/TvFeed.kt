@@ -24,9 +24,16 @@ object TvFeed {
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
     private val lock = Mutex()
-    private val related = HashMap<String, List<Video>>()
     private var subsKey = ""
     private var subsAt = 0L
+
+    /** Takes videos out of the Home rows right away (after "Not interested" / "Don't recommend"). */
+    fun remove(drop: (Video) -> Boolean) {
+        recommended.value = recommended.value.filterNot(drop)
+        becauseRows.value = becauseRows.value.map { it.first to it.second.filterNot(drop) }.filter { it.second.isNotEmpty() }
+        charts.value = charts.value.map { it.first to it.second.filterNot(drop) }.filter { it.second.isNotEmpty() }
+        subscriptions.value = subscriptions.value?.filterNot(drop)
+    }
 
     suspend fun load(force: Boolean = false) = lock.withLock {
         _loading.value = true
@@ -58,34 +65,15 @@ object TvFeed {
         val hk = watchedVideos.take(3).joinToString { it.id }
         val fresh = hk != historyKey
         if (!force && !fresh && recommended.value.isNotEmpty() && System.currentTimeMillis() - mixedAt < 2 * 60_000) return
-        val rnd = kotlin.random.Random(System.nanoTime())
-        // 3 of your latest 5 + 4 random ones from the last 80 you watched.
-        val recent = watchedVideos.take(5).shuffled(rnd).take(3)
-        val older = watchedVideos.drop(5).take(80).shuffled(rnd).take(4)
-        val seeds = (recent + older).distinctBy { it.id }
-        val sem = Semaphore(4)
-        val lists = coroutineScope {
-            seeds.map { s ->
-                async {
-                    // Only on-topic related videos (see Relevance).
-                    related[s.id] ?: sem.withPermit { runCatching { com.vitube.app.data.Relevance.relatedFor(s, watchedVideos) }.getOrDefault(emptyList()) }
-                        .also { if (it.isNotEmpty()) related[s.id] = it }
-                }
-            }.map { it.await() }
-        }
+        // Scored by the shared recommender (see com.vitube.app.data.Recommender).
+        val input = com.vitube.app.data.Recommender.Input(d.history, d.progress, d.subscriptions)
+        val result = com.vitube.app.data.Recommender.build(input, seedCount = 7, limit = 60)
+        recommended.value = result.videos
         val watched = d.history.map { it.video.id }.toSet()
-        fun clean(l: List<Video>) = l.filter { !it.isShort && !it.isLive && it.id !in watched && (it.duration == 0L || it.duration > 60) }
-        val cleaned = lists.map { clean(it).shuffled(rnd) }
-        // Mix: take from each seed in turn (in random order), then shuffle lightly.
-        val out = mutableListOf<Video>()
-        var i = 0
-        while (cleaned.any { it.size > i } && out.size < 60) { cleaned.shuffled(rnd).forEach { l -> l.getOrNull(i)?.let { out += it } }; i++ }
-        val perChannel = mutableMapOf<String, Int>()
-        recommended.value = out.distinctBy { it.id }.filter { v ->
-            val c = v.channelId.ifBlank { v.channelName }
-            val n = perChannel.getOrDefault(c, 0); perChannel[c] = n + 1; n < 3
-        }
-        becauseRows.value = seeds.zip(cleaned).filter { it.second.size >= 4 }.take(3).map { (seed, vids) -> seed.title to vids.take(20) }
+        becauseRows.value = result.seeds.sortedByDescending { it.weight }.mapNotNull { sd ->
+            val vids = result.related[sd.video.id].orEmpty().filter { com.vitube.app.data.Recommender.allowed(it, watched, emptySet()) }
+            if (vids.size >= 4) sd.video.title to vids.take(20) else null
+        }.take(3)
         historyKey = hk
         mixedAt = System.currentTimeMillis()
     }
