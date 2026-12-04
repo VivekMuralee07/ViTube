@@ -116,7 +116,7 @@ fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusReque
             }
             val badge = when { video.isLive -> "LIVE"; video.duration > 0 -> Fmt.duration(video.duration); else -> null }
             if (badge != null) Text(
-                badge, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                badge, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(RoundedCornerShape(6.dp))
                     .background(if (video.isLive) Color(0xFFE5484D) else Color.Black.copy(alpha = 0.78f)).padding(horizontal = 7.dp, vertical = 2.dp),
             )
@@ -126,12 +126,12 @@ fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusReque
             )
         }
         Text(
-            video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = if (focused) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f), modifier = Modifier.padding(top = 10.dp),
         )
         Text(
             listOf(video.channelName, Fmt.views(video.views)).filter { it.isNotBlank() }.joinToString(" • "),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -147,7 +147,7 @@ fun VideoRowSection(
 ) {
     if (videos.isEmpty()) return
     Column(Modifier.padding(top = 22.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 6.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 6.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             itemsIndexed(videos, key = { i, v -> "$i${v.id}" }) { i, v ->
                 VideoCard(v, progress = progress(v), focusRequester = if (i == 0) firstFocus else null) { onClick(i, v) }
