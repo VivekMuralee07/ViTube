@@ -33,6 +33,9 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         val lang = Locale.getDefault().language.ifBlank { "en" }
         val region = Locale.getDefault().country.ifBlank { "US" }
         NewPipe.init(NetworkDownloader(http), Localization(lang, region), ContentCountry(region))
+        // Ways past YouTube's "confirm you're not a bot" block: BotGuard tokens and mobile data.
+        com.vitube.app.data.WebJs.init(this, http)
+        com.vitube.app.data.Cellular.init(this, http)
         MusicPlayer.init(this)
         // Keep the home-screen widget in step with what is playing.
         kotlinx.coroutines.MainScope().launch {

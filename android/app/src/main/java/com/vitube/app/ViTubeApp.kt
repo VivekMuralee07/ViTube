@@ -42,6 +42,9 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         com.vitube.app.data.NewVideos.schedule(this)
         val s = settings.value
         NewPipe.init(NetworkDownloader(http), Localization(s.language, s.region), ContentCountry(s.region))
+        // Ways past YouTube's "confirm you're not a bot" block: BotGuard tokens and mobile data.
+        com.vitube.app.data.WebJs.init(this, http)
+        com.vitube.app.data.Cellular.init(this, http)
         PlayerManager.init(this)
         // Keep the home-screen widget current (it only redraws when what it shows changes).
         @OptIn(kotlinx.coroutines.FlowPreview::class)

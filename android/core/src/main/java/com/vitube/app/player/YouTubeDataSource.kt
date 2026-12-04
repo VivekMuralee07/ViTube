@@ -30,7 +30,13 @@ object YouTubeDataSource {
             .setKeepPostFor302Redirects(true)
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(30_000)
-        val resolving = ResolvingDataSource.Factory(http) { spec -> resolve(spec) }
+        val cellUa = NetworkDownloader.USER_AGENT
+        val routed = DataSource.Factory {
+            RouteDataSource(http.createDataSource()) { client ->
+                androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(client).setUserAgent(cellUa).createDataSource()
+            }
+        }
+        val resolving = ResolvingDataSource.Factory(routed) { spec -> resolve(spec) }
         return DataSource.Factory { ChunkedDataSource(resolving.createDataSource()) }
     }
 
@@ -44,7 +50,7 @@ object YouTubeDataSource {
             if (spec.length != C.LENGTH_UNSET.toLong()) sb.append(spec.position + spec.length - 1)
         }
         val headers = HashMap(spec.httpRequestHeaders)
-        if (YoutubeParsingHelper.isWebStreamingUrl(url)) {
+        if (YoutubeParsingHelper.isWebStreamingUrl(url) || com.vitube.app.data.PlayerFallback.isWebUrl(url)) {
             headers["Origin"] = "https://www.youtube.com"
             headers["Referer"] = "https://www.youtube.com/"
             headers["Sec-Fetch-Dest"] = "empty"
@@ -133,5 +139,38 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
     companion object {
         const val CHUNK = 5L * 1024 * 1024
+    }
+}
+
+
+/**
+ * Sends each request over Wi-Fi as usual, except media of videos that had to be fetched over
+ * mobile data (YouTube ties stream URLs to the connection that asked for them).
+ */
+@OptIn(UnstableApi::class)
+class RouteDataSource(
+    private val normal: DataSource,
+    private val cellular: (okhttp3.OkHttpClient) -> DataSource,
+) : DataSource {
+    private var current: DataSource? = null
+    private val listeners = mutableListOf<TransferListener>()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        normal.addTransferListener(transferListener)
+        listeners += transferListener
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val cell = com.vitube.app.data.Cellular.clientFor(dataSpec.uri.toString())
+        val source = if (cell != null) cellular(cell).also { d -> listeners.forEach { d.addTransferListener(it) } } else normal
+        current = source
+        return source.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = current!!.read(buffer, offset, length)
+    override fun getUri(): Uri? = current?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders ?: emptyMap()
+    override fun close() {
+        try { current?.close() } finally { current = null }
     }
 }

@@ -2,6 +2,7 @@ package com.vitube.app.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
@@ -150,12 +151,32 @@ object YouTube {
         val info = try {
             StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id")
         } catch (e: Exception) {
-            // "Sign in to confirm you're not a bot": ask again as other YouTube apps.
+            // "Sign in to confirm you're not a bot": ask again as other YouTube apps (one of them
+            // vouched for by YouTube's own BotGuard check), then over mobile data instead of Wi-Fi.
             if (!PlayerFallback.isBotCheck(e)) throw e
-            try { PlayerFallback.stream(id) } catch (f: Throwable) { e.addSuppressed(f); throw e }
+            try { PlayerFallback.stream(id) } catch (f: Throwable) {
+                e.addSuppressed(f)
+                return@withContext viaMobileData(id) ?: throw e
+            }
         }
         streamCache[id] = System.currentTimeMillis() to info
         info
+    }
+
+    /** Fetches [id] over mobile data (phone on Wi-Fi only); its media then goes the same way. Not cached. */
+    private suspend fun viaMobileData(id: String): StreamInfo? {
+        if (!Cellular.supported || !Cellular.worthTrying()) return null
+        val cell = Cellular.client() ?: return null
+        return withContext(Cellular.override.asContextElement(cell)) {
+            val info = try {
+                StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id")
+            } catch (e: Exception) {
+                if (!PlayerFallback.isBotCheck(e)) throw e
+                PlayerFallback.stream(id)
+            }
+            Cellular.remember((info.videoStreams + info.videoOnlyStreams + info.audioStreams).map { it.content } + listOfNotNull(info.hlsUrl, info.dashMpdUrl))
+            info
+        }
     }
 
     fun StreamInfo.toVideo(): Video = Video(

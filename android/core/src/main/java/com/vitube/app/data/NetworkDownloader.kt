@@ -21,7 +21,7 @@ class NetworkDownloader(val client: OkHttpClient) : Downloader() {
             builder.removeHeader(name)
             values.forEach { builder.addHeader(name, it) }
         }
-        client.newCall(builder.build()).execute().use { response ->
+        (Cellular.override.get() ?: client).newCall(builder.build()).execute().use { response ->
             if (response.code == 429) throw ReCaptchaException("reCaptcha challenge requested", request.url())
             return Response(
                 response.code,

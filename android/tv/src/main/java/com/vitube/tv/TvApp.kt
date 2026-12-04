@@ -40,6 +40,9 @@ class TvApp : Application(), SingletonImageLoader.Factory {
         val lang = Locale.getDefault().language.ifBlank { "en" }
         val region = store.data.region.ifBlank { Locale.getDefault().country.ifBlank { "US" } }
         NewPipe.init(NetworkDownloader(http), Localization(lang, region), ContentCountry(region))
+        // Ways past YouTube's "confirm you're not a bot" block: BotGuard tokens and mobile data.
+        com.vitube.app.data.WebJs.init(this, http)
+        com.vitube.app.data.Cellular.init(this, http)
         TvPlayer.init(this)
     }
 
