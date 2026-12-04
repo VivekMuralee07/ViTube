@@ -152,7 +152,8 @@ fun BecauseYouWatched(last: Video?, hide: (Video) -> Boolean) {
     var related by remember(last.id) { mutableStateOf(becauseCache[last.id]) }
     LaunchedEffect(last.id) {
         if (related == null) related = runCatching {
-            YouTube.related(YouTube.stream(last.id)).filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort || hide(it) }.take(15)
+            // On-topic related videos only (see Relevance).
+            com.vitube.app.data.Relevance.relatedFor(last, app.library.state.value.history.map { it.video }).filterNot { it.isShort || hide(it) }.take(15)
         }.getOrDefault(emptyList()).also { becauseCache[last.id] = it }
     }
     val list = related.orEmpty()

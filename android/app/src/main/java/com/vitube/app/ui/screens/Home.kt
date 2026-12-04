@@ -216,6 +216,7 @@ fun HomeScreen() {
                                 shape = RoundedCornerShape(10.dp),
                             )
                         }
+                        item { FilterChip(selected = false, onClick = { nav.go("podcasts") }, label = { Text("Podcasts") }, shape = RoundedCornerShape(10.dp)) }
                         item { FilterChip(selected = false, onClick = { nav.go("explore") }, label = { Text("More") }, shape = RoundedCornerShape(10.dp)) }
                         // Topics picked on first launch
                         items(com.vitube.app.ui.Onboarding.topics(context).toList()) { t ->
@@ -337,6 +338,7 @@ fun HomeScreen() {
                     }
                     items(videos.drop(9).take(4), key = { "f" + it.id }) { VideoCard(it, videos, "For you") }
                     item(key = "because") { BecauseYouWatched(lib.history.firstOrNull()?.video) { app.library.progressRatio(it.id) > 0.9f } }
+                    item(key = "podcasts") { PodcastShelf() }
                     items(videos.drop(13).take(150), key = { "g" + it.id }) { VideoCard(it, videos, "For you") }
                 } else {
                     items(videos.take(160), key = { "f" + it.id }) { VideoCard(it) }

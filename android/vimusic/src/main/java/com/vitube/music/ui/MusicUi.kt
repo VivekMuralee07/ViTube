@@ -37,6 +37,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -92,6 +94,7 @@ private data class Tab(val route: String, val label: String, val icon: androidx.
 private val TABS = listOf(
     Tab("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
     Tab("search", "Search", Icons.Filled.Search, Icons.Filled.Search),
+    Tab("podcasts", "Podcasts", Icons.Outlined.Mic, Icons.Filled.Mic),
     Tab("library", "Library", Icons.Outlined.LibraryMusic, Icons.Filled.LibraryMusic),
 )
 
@@ -155,6 +158,7 @@ fun MusicUi() {
                         composable("artist/{name}") { ArtistScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), go) { nav.popBackStack() } }
                         composable("album/{id}?title={title}") { AlbumScreen(it.arguments?.getString("id").orEmpty(), Uri.decode(it.arguments?.getString("title").orEmpty())) { nav.popBackStack() } }
                         composable("library") { LibraryScreen(go) }
+                        composable("podcasts") { PodcastsScreen() }
                         composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
                         composable("list/{kind}") { SpecialList(it.arguments?.getString("kind").orEmpty()) { nav.popBackStack() } }
                         composable("settings") { SettingsScreen(go) { nav.popBackStack() } }
