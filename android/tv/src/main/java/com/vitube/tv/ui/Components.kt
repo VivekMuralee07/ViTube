@@ -42,6 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -98,10 +102,28 @@ fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusReque
         } else PreviewPlayer.stopIf(video.id)
     }
     androidx.compose.runtime.DisposableEffect(video.id) { onDispose { PreviewPlayer.stopIf(video.id) } }
+    // Shown to you: the recommendations go easier on videos you keep passing over.
+    androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
+    var menu by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(false) }
     Column(
         Modifier.width(width).zIndex(if (focused) 1f else 0f).graphicsLayer { scaleX = scale; scaleY = scale }
-            .optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }.remoteClick(onClick),
+            .optionalFocus(focusRequester).onFocusChanged { focused = it.isFocused }
+            // Hold OK (or press the remote's menu button) for "Not interested" / "Don't recommend channel".
+            .onPreviewKeyEvent { e ->
+                val k = e.nativeKeyEvent
+                val ok = k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                    k.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                when {
+                    k.keyCode == android.view.KeyEvent.KEYCODE_MENU && k.action == android.view.KeyEvent.ACTION_UP -> { menu = true; true }
+                    ok && k.action == android.view.KeyEvent.ACTION_DOWN && k.repeatCount > 0 -> { if (!held) { held = true; menu = true }; true }
+                    ok && k.action == android.view.KeyEvent.ACTION_UP && held -> { held = false; true }
+                    else -> false
+                }
+            }
+            .remoteClick(onClick),
     ) {
+        if (menu) VideoOptions(video) { menu = false }
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .then(if (focused) Modifier.shadow(28.dp, shape, ambientColor = glow, spotColor = glow) else Modifier)
@@ -135,6 +157,37 @@ fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusReque
             listOf(video.channelName, Fmt.views(video.views)).filter { it.isNotBlank() }.joinToString(" • "),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Options for a video card: tell the recommendations what you don't want. */
+@Composable
+fun VideoOptions(video: Video, onClose: () -> Unit) {
+    val nav = LocalTvNav.current
+    val first = remember { FocusRequester() }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier.width(460.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White)
+            if (video.channelName.isNotBlank()) Text(video.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TvButton("Not interested", androidx.compose.material.icons.Icons.Default.VisibilityOff, focusRequester = first, modifier = Modifier.fillMaxWidth()) {
+                com.vitube.app.data.Signals.notInterested(video)
+                com.vitube.tv.data.TvFeed.remove { it.id == video.id }
+                onClose(); nav.message("Got it: fewer videos like this")
+            }
+            if (video.channelName.isNotBlank() || video.channelId.isNotBlank()) {
+                TvButton("Don't recommend ${video.channelName.ifBlank { "this channel" }}", androidx.compose.material.icons.Icons.Default.Block, modifier = Modifier.fillMaxWidth()) {
+                    com.vitube.app.data.Signals.blockChannel(video)
+                    val key = com.vitube.app.data.Signals.key(video)
+                    com.vitube.tv.data.TvFeed.remove { com.vitube.app.data.Signals.key(it) == key }
+                    onClose(); nav.message("You won't be recommended ${video.channelName.ifBlank { "this channel" }}")
+                }
+            }
+            TvButton("Cancel", androidx.compose.material.icons.Icons.Default.Close, modifier = Modifier.fillMaxWidth()) { onClose() }
+        }
+        androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { first.requestFocus() } }
     }
 }
 

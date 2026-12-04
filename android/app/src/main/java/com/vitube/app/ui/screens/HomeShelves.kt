@@ -104,6 +104,7 @@ fun ShelfSection(title: String, action: Pair<String, () -> Unit>? = null, conten
 @Composable
 fun ShelfVideoCard(video: Video, queue: List<Video>, title: String?, progress: Float = 0f, width: androidx.compose.ui.unit.Dp = 240.dp) {
     val nav = LocalNav.current
+    androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
     Column(Modifier.width(width).clip(RoundedCornerShape(16.dp)).clickable { nav.play(video, queue, title) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             VideoThumbImage(video, Modifier.fillMaxSize())
@@ -153,7 +154,7 @@ fun BecauseYouWatched(last: Video?, hide: (Video) -> Boolean) {
     LaunchedEffect(last.id) {
         if (related == null) related = runCatching {
             // On-topic related videos only (see Relevance).
-            com.vitube.app.data.Relevance.relatedFor(last, app.library.state.value.history.map { it.video }).filterNot { it.isShort || hide(it) }.take(15)
+            com.vitube.app.data.Relevance.relatedFor(last, app.library.state.value.history.map { it.video }).filterNot { it.isShort || hide(it) || com.vitube.app.data.Signals.key(it) in com.vitube.app.data.Signals.data.blockedChannels || it.id in com.vitube.app.data.Signals.data.hiddenVideos }.take(15)
         }.getOrDefault(emptyList()).also { becauseCache[last.id] = it }
     }
     val list = related.orEmpty()

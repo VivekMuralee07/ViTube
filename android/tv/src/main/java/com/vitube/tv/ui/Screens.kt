@@ -613,6 +613,13 @@ fun SettingsScreen() {
         item { SettingRow("Check for updates automatically", if (data.autoUpdate) "On" else "Off") { store.edit { it.copy(autoUpdate = !it.autoUpdate) } } }
         item { SettingRow("Clear watch history", "${data.history.size} videos") { store.clearHistory(); nav.message("History cleared") } }
         item {
+            val signals by com.vitube.app.data.Signals.state.collectAsState()
+            SettingRow("Reset recommendation feedback", "${signals.blockedChannels.size} blocked channels · ${signals.hiddenVideos.size} not interested") {
+                com.vitube.app.data.Signals.reset(); nav.message("Recommendation feedback cleared")
+                scope.launch { TvFeed.load(force = true) }
+            }
+        }
+        item {
             Text(
                 "ViTube TV · private, ad-free YouTube on your TV. Videos come straight from YouTube using NewPipe Extractor; your library stays on this TV.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp),

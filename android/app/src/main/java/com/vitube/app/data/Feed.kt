@@ -75,6 +75,11 @@ object SubscriptionHydrator {
  */
 object Discover {
     fun invalidate() { loadedAt = 0; _items.value = emptyList() }
+    /** Takes videos out of the suggestions right away (after "Not interested" / "Don't recommend"). */
+    fun remove(drop: (Video) -> Boolean) {
+        _items.value = _items.value.filterNot(drop)
+        WatchedRecs.remove(drop)
+    }
     private val _items = MutableStateFlow<List<Video>>(emptyList())
     val items: StateFlow<List<Video>> = _items
     private val _loading = MutableStateFlow(false)
@@ -106,41 +111,21 @@ object Discover {
         if (!force && _items.value.isNotEmpty() && System.currentTimeMillis() - loadedAt < 30 * 60_000) return@withLock
         _loading.value = true
         try {
-            val seeds = (history.take(30).shuffled().take(3) + feed.filterNot { it.isShort }.take(60).shuffled().take(2)).distinctBy { it.id }
-            val seedIds = seeds.map { it.id }.toSet()
+            val input = recInput()
             val queries = topics(history, channels, 3)
-            // Two of your favourite topics (YouTube's per-category trending pages now return a mixed list).
-            val topics = Topics.ranked(history).take(4).shuffled().take(2)
+            val feedSeeds = feed.filterNot { it.isShort }.take(60).shuffled().take(2)
             val sem = kotlinx.coroutines.sync.Semaphore(4)
-            val buckets = kotlinx.coroutines.coroutineScope {
-                val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<Video>>>()
-                seeds.forEach { seed ->
-                    jobs += async { sem.withPermit { runCatching { Relevance.relatedFor(seed, history) }.getOrDefault(emptyList()) } }
+            // Extra sources besides your watches: searches for the words you watch most, and
+            // videos related to new uploads from channels you follow.
+            val extra = kotlinx.coroutines.coroutineScope {
+                val q = queries.map { query ->
+                    async { sem.withPermit { runCatching { YouTube.search(query, SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
                 }
-                queries.forEach { q ->
-                    jobs += async { sem.withPermit { runCatching { YouTube.search(q, SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList()) } }
-                }
-                topics.forEach { t ->
-                    jobs += async { sem.withPermit { runCatching { Topics.videos(t).shuffled().take(15) }.getOrDefault(emptyList()) } }
-                }
-                jobs.map { it.await() }
+                val f = feedSeeds.map { seed -> async { sem.withPermit { runCatching { Relevance.relatedFor(seed, history) }.getOrDefault(emptyList()) } } }
+                q.map { Recommender.Source(it.await(), 0.3) } + f.map { Recommender.Source(it.await(), 0.35) }
             }
-            // Take from each source in turn so the mix stays varied.
-            val cleaned = buckets.map { b -> b.filter { !it.isShort && !it.isLive && it.id !in seedIds && (it.duration == 0L || it.duration > 60) }.shuffled() }
-            val mixed = mutableListOf<Video>()
-            var i = 0
-            while (cleaned.any { it.size > i }) {
-                cleaned.shuffled().forEach { b -> b.getOrNull(i)?.let { mixed += it } }
-                i++
-            }
-            // At most 3 videos per channel.
-            val perChannel = mutableMapOf<String, Int>()
-            val result = mixed.distinctBy { it.id }.filter { v ->
-                val key = v.channelId.ifBlank { v.channelName }
-                val n = perChannel.getOrDefault(key, 0)
-                perChannel[key] = n + 1
-                n < 3
-            }
+            val result = Recommender.build(input, seedCount = 5, extra = extra, limit = 120).videos
+                .ifEmpty { Recommender.rank(input, emptyList(), extra, 120) }
             if (result.isNotEmpty()) {
                 _items.value = result
                 loadedAt = System.currentTimeMillis()
@@ -151,6 +136,12 @@ object Discover {
     }
 }
 
+/** What the recommendations work from: this profile's history, resume positions and hidden videos. */
+internal fun recInput(): Recommender.Input {
+    val lib = com.vitube.app.ViTubeApp.instance.library.data
+    return Recommender.Input(lib.history, lib.progress, lib.subscriptions, lib.hiddenVideos.toSet())
+}
+
 /**
  * "Based on what you watched": videos related to your most recent watches, the newest watch
  * first. Each recent video contributes its top related videos in turn, so the start of the list
@@ -158,6 +149,7 @@ object Discover {
  */
 object WatchedRecs {
     private val _items = MutableStateFlow<List<Video>>(emptyList())
+    internal fun remove(drop: (Video) -> Boolean) { _items.value = _items.value.filterNot(drop) }
     val items: StateFlow<List<Video>> = _items
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
@@ -183,25 +175,13 @@ object WatchedRecs {
                     }
                 }.map { it.await() }
             }
-            val watched = history.map { it.id }.toSet()
-            val cleaned = lists.map { l ->
-                l.filter { !it.isShort && !it.isLive && it.id !in watched && (it.duration == 0L || it.duration > 60) &&
-                    !Regex("""(?i)#shorts?\b""").containsMatchIn(it.title) }
+            // Score with the recommender: newer and more fully watched seeds count more.
+            val input = recInput()
+            val weights = Recommender.seeds(input).associate { it.video.id to it.weight }
+            val sources = seeds.zip(lists).mapIndexed { i, (seed, l) ->
+                Recommender.Source(l, (weights[seed.id] ?: 0.3).coerceAtLeast(0.15) + 0.5 / (1 + i))
             }
-            // Round-robin: newest watch first; its top suggestions lead the list.
-            val out = mutableListOf<Video>()
-            var i = 0
-            while (cleaned.any { it.size > i } && out.size < 80) {
-                cleaned.forEach { l -> l.getOrNull(i)?.let { out += it } }
-                i++
-            }
-            val perChannel = mutableMapOf<String, Int>()
-            _items.value = out.distinctBy { it.id }.filter { v ->
-                val c = v.channelId.ifBlank { v.channelName }
-                val n = perChannel.getOrDefault(c, 0)
-                perChannel[c] = n + 1
-                n < 2
-            }
+            _items.value = Recommender.rank(input, Recommender.seeds(input), sources, 80)
             key = k
         } finally {
             _loading.value = false
