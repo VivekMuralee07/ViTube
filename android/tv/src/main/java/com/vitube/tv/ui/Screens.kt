@@ -153,7 +153,7 @@ fun HomeScreen() {
 @Composable
 private fun HomeHero(v: Video?, loading: Boolean) {
     val glow = accent()
-    Row(Modifier.fillMaxWidth().height(236.dp).padding(start = 48.dp, top = 30.dp, end = 48.dp)) {
+    Row(Modifier.fillMaxWidth().height(200.dp).padding(start = 48.dp, top = 28.dp, end = 48.dp)) {
         Column(Modifier.fillMaxWidth(0.55f)) {
             Text("${greeting()}  ·  No ads", style = MaterialTheme.typography.titleSmall, color = glow)
             if (v != null) {

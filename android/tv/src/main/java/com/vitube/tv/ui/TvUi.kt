@@ -172,21 +172,21 @@ fun TvUi() {
     }
 }
 
-private val RAIL_COLLAPSED = 84.dp
+private val RAIL_COLLAPSED = 68.dp
 
 /** Side menu: slim icons; it slides out with labels over the screen while you're on it. */
 @Composable
 private fun Rail(current: Tab, open: Boolean, onOpen: (Boolean) -> Unit, onSelect: (Tab) -> Unit) {
-    val width by animateDpAsState(if (open) 260.dp else RAIL_COLLAPSED, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 420f), label = "rail")
+    val width by animateDpAsState(if (open) 210.dp else RAIL_COLLAPSED, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 420f), label = "rail")
     val glow = accent()
     Column(
         Modifier.width(width).fillMaxHeight()
             .background(Brush.horizontalGradient(listOf(Color(0xFF14141A).copy(alpha = if (open) 0.98f else 0.9f), Color(0xFF14141A).copy(alpha = if (open) 0.92f else 0.55f))))
             .onFocusChanged { onOpen(it.hasFocus) }
-            .padding(vertical = 26.dp, horizontal = 14.dp),
+            .padding(vertical = 22.dp, horizontal = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.size(52.dp))
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.vitube.tv.R.drawable.logo_mark), "ViTube", Modifier.padding(start = 6.dp).size(36.dp))
             androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
                 Text(
                     androidx.compose.ui.text.buildAnnotatedString { append("  Vi"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B47))); append("Tube"); pop() },
@@ -206,11 +206,11 @@ private fun RailItem(t: Tab, selected: Boolean, expanded: Boolean, glow: Color, 
         Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if (focused) Color.White else if (selected) glow.copy(alpha = 0.35f) else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
-            .remoteClick(onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+            .remoteClick(onClick).padding(horizontal = 13.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF111111) else if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(t.icon, t.label, tint = c, modifier = Modifier.size(26.dp))
+        Icon(t.icon, t.label, tint = c, modifier = Modifier.size(22.dp))
         androidx.compose.animation.AnimatedVisibility(expanded, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally(), exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally()) {
             Text("   " + t.label, color = c, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         }
