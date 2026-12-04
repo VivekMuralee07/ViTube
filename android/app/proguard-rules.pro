@@ -48,3 +48,8 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.vitube.app.**$$serializer { *; }
+
+# Hidden BotGuard / signature-solver page calls these from JavaScript.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

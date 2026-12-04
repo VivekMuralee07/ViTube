@@ -28,6 +28,7 @@ object PlayerFallback {
     private class Client(
         val name: String, val id: Int, val version: String, val userAgent: String,
         val host: String, val extra: Map<String, Any>, val needsJsPlayer: Boolean,
+        val usesPoToken: Boolean = false,
     )
 
     private val IOS_PRODUCER = Client(
@@ -44,7 +45,15 @@ object PlayerFallback {
         mapOf("deviceMake" to "Samsung", "deviceModel" to "UKS9800", "osName" to "Tizen", "osVersion" to "2.4.0"),
         needsJsPlayer = true,
     )
-    private val clients = listOf(IOS_PRODUCER, TV)
+    /** YouTube's mobile website, vouched for by a BotGuard token made in [WebJs]. */
+    private val MWEB = Client(
+        "MWEB", 2, "2.20260708.05.00",
+        "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)",
+        "https://www.youtube.com",
+        emptyMap(),
+        needsJsPlayer = true, usesPoToken = true,
+    )
+    private val clients = listOf(IOS_PRODUCER, MWEB, TV)
 
     /** True when [e] (or its cause) is YouTube's "confirm you're not a bot" refusal. */
     fun isBotCheck(e: Throwable): Boolean {
@@ -61,15 +70,20 @@ object PlayerFallback {
     fun userAgentFor(url: String): String? = when {
         url.contains("c=IOS_PRODUCER") -> IOS_PRODUCER.userAgent
         url.contains("c=TVHTML5") -> TV.userAgent
+        url.contains("c=MWEB") -> MWEB.userAgent
         else -> null
     }
 
-    fun stream(id: String): StreamInfo {
+    /** Whether media requests for [url] should look like they come from youtube.com in a browser. */
+    fun isWebUrl(url: String) = url.contains("c=MWEB")
+
+    suspend fun stream(id: String): StreamInfo {
         var last: Throwable? = null
         for (c in clients) {
             try {
                 return fetch(c, id)
             } catch (e: Throwable) {
+                last?.let { e.addSuppressed(it) }
                 last = e
             }
         }
@@ -102,11 +116,21 @@ object PlayerFallback {
         return JSONObject().apply { put("client", client) }
     }
 
-    private fun fetch(c: Client, id: String): StreamInfo {
+    private suspend fun fetch(c: Client, id: String): StreamInfo {
+        if (c.usesPoToken && !WebJs.available) error("${c.name}: no browser page for BotGuard")
         val visitor = runCatching {
             post(c, "${c.host}/youtubei/v1/visitor_id?prettyPrint=false", JSONObject().apply { put("context", context(c, null)) }, null)
                 .obj("responseContext").str("visitorData")
         }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        // The player script (for the signature puzzles) and, for web clients, BotGuard tokens:
+        // one bound to the video for the request, one bound to the visitor for the stream URLs.
+        val script = if (c.needsJsPlayer && WebJs.available) runCatching { Solver.player() }.getOrNull() else null
+        val sts = script?.sts ?: if (c.needsJsPlayer) runCatching { YoutubeJavaScriptPlayerManager.getSignatureTimestamp(id).toInt() }.getOrNull() else null
+        val tokens = if (c.usesPoToken) {
+            if (visitor == null) error("${c.name}: no visitor data")
+            try { PoToken.mint(listOf(id, visitor)) } catch (e: Throwable) { runCatching { WebJs.reset() }; throw e }
+        } else null
 
         val body = JSONObject().apply {
             put("context", context(c, visitor))
@@ -114,8 +138,9 @@ object PlayerFallback {
             put("contentCheckOk", true)
             put("racyCheckOk", true)
             val playback = JSONObject().apply { put("html5Preference", "HTML5_PREF_WANTS") }
-            if (c.needsJsPlayer) playback.put("signatureTimestamp", YoutubeJavaScriptPlayerManager.getSignatureTimestamp(id).toInt())
+            if (sts != null) playback.put("signatureTimestamp", sts)
             put("playbackContext", JSONObject().apply { put("contentPlaybackContext", playback) })
+            if (tokens != null) put("serviceIntegrityDimensions", JSONObject().put("poToken", tokens[0]))
         }
         val player = post(c, "${c.host}/youtubei/v1/player?prettyPrint=false", body, visitor)
         val status = player.obj("playabilityStatus")
@@ -143,15 +168,25 @@ object PlayerFallback {
         }
         data.str("hlsManifestUrl")?.let { info.hlsUrl = it }
 
+        val formats = data.arr("formats").objects().map { it to false } + data.arr("adaptiveFormats").objects().map { it to true }
+        val raws = formats.associate { (f, _) -> f to rawUrl(f) }
+        // Solve every signature and throttling puzzle of this video in one go.
+        val nIn = if (c.needsJsPlayer) raws.values.mapNotNull { r -> r?.let { param(it.url, "n") } }.toSet() else emptySet()
+        val sigIn = raws.values.mapNotNull { it?.s }.toSet()
+        val (nOut, sigOut) = if (script != null && (nIn.isNotEmpty() || sigIn.isNotEmpty())) {
+            runCatching { Solver.solve(script, nIn, sigIn) }.getOrElse { emptyMap<String, String>() to emptyMap() }
+        } else emptyMap<String, String>() to emptyMap()
+        val pot = tokens?.getOrNull(1)
+
         val muxed = mutableListOf<VideoStream>()
         val videoOnly = mutableListOf<VideoStream>()
         val audio = mutableListOf<AudioStream>()
-        (data.arr("formats").objects().map { it to false } + data.arr("adaptiveFormats").objects().map { it to true })
+        formats
             .forEach { (f, adaptive) ->
                 runCatching {
                     val itag = f.getInt("itag")
                     if (!ItagItem.isSupported(itag)) return@runCatching
-                    val url = streamUrl(f, id, c.needsJsPlayer) ?: return@runCatching
+                    val url = finalUrl(raws[f] ?: return@runCatching, id, c.needsJsPlayer, nOut, sigOut, pot) ?: return@runCatching
                     val item = itemFor(f, itag)
                     val mime = f.str("mimeType").orEmpty()
                     if (mime.startsWith("audio")) {
@@ -213,18 +248,36 @@ object PlayerFallback {
         return item
     }
 
-    /** The format's URL, deciphering the signature first for clients that need it. */
-    private fun streamUrl(f: JSONObject, id: String, jsPlayer: Boolean): String? {
-        var url = f.str("url")
-        if (url == null) {
-            val cipher = f.str("signatureCipher") ?: f.str("cipher") ?: return null
-            val params = cipher.split('&').associate { p -> p.substringBefore('=') to URLDecoder.decode(p.substringAfter('=', ""), "UTF-8") }
-            val base = params["url"] ?: return null
-            val s = params["s"] ?: return null
-            url = base + "&" + (params["sp"] ?: "signature") + "=" + YoutubeJavaScriptPlayerManager.deobfuscateSignature(id, s)
+    private class Raw(val url: String, val s: String?, val sp: String)
+
+    private fun rawUrl(f: JSONObject): Raw? {
+        f.str("url")?.let { return Raw(it, null, "sig") }
+        val cipher = f.str("signatureCipher") ?: f.str("cipher") ?: return null
+        val params = cipher.split('&').associate { p -> p.substringBefore('=') to URLDecoder.decode(p.substringAfter('=', ""), "UTF-8") }
+        return Raw(params["url"] ?: return null, params["s"], params["sp"] ?: "signature")
+    }
+
+    private fun param(url: String, name: String): String? =
+        Regex("[?&]" + name + "=([^&]+)").find(url)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
+
+    /** The playable URL: signature and throttling puzzles solved, and the BotGuard token added. */
+    private fun finalUrl(r: Raw, id: String, jsPlayer: Boolean, nOut: Map<String, String>, sigOut: Map<String, String>, pot: String?): String? {
+        var url = r.url
+        if (r.s != null) {
+            val sig = sigOut[r.s] ?: runCatching { YoutubeJavaScriptPlayerManager.deobfuscateSignature(id, r.s) }.getOrNull() ?: return null
+            url += "&" + r.sp + "=" + java.net.URLEncoder.encode(sig, "UTF-8")
         }
-        if (!jsPlayer) return url
-        return runCatching { YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(id, url) }.getOrDefault(url)
+        if (jsPlayer) {
+            val n = param(url, "n")
+            val solved = n?.let { nOut[it] }
+            url = when {
+                n == null -> url
+                solved != null -> url.replace(Regex("([?&])n=[^&]+"), "$1n=" + java.net.URLEncoder.encode(solved, "UTF-8"))
+                else -> runCatching { YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(id, url) }.getOrDefault(url)
+            }
+        }
+        if (pot != null) url += "&pot=" + java.net.URLEncoder.encode(pot, "UTF-8")
+        return url
     }
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
