@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -122,17 +126,59 @@ fun HomeScreen() {
         else -> null
     }
     val focus = rememberInitialFocus(firstRow)
+    // Featured backdrop: the selected video, big at the top (changes as you move along the rows).
+    val fallback = cw.firstOrNull()?.first ?: recs.firstOrNull() ?: subs?.firstOrNull() ?: charts.firstOrNull()?.second?.firstOrNull()
+    val spot = Spotlight.video ?: fallback
+    var shown by remember { mutableStateOf(spot) }
+    LaunchedEffect(spot?.id) { if (shown == null) shown = spot else { delay(220); shown = spot } }
+    val glow = accent()
+    val bg = MaterialTheme.colorScheme.background
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
-        item {
-            Row(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(greeting(), style = MaterialTheme.typography.headlineMedium)
-                    Text("No ads · no tracking", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (loading) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+    Box(Modifier.fillMaxSize().accentGlow(glow)) {
+        shown?.let { v ->
+            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.66f).fillMaxHeight(0.7f)) {
+                androidx.compose.animation.Crossfade(v, animationSpec = androidx.compose.animation.core.tween(500), label = "backdrop") { b -> Thumb(b, Modifier.fillMaxSize()) }
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(bg, bg.copy(alpha = 0.55f), Color.Transparent), endX = 900f)))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, bg.copy(alpha = 0.85f), bg))))
             }
         }
+        Column(Modifier.fillMaxSize()) {
+            HomeHero(shown, loading)
+            HomeRows(Modifier.weight(1f), firstRow, focus, cw, recs, because, subs.orEmpty(), charts, loading)
+        }
+    }
+}
+
+/** Big title area for the selected video. */
+@Composable
+private fun HomeHero(v: Video?, loading: Boolean) {
+    val glow = accent()
+    Row(Modifier.fillMaxWidth().height(236.dp).padding(start = 48.dp, top = 30.dp, end = 48.dp)) {
+        Column(Modifier.fillMaxWidth(0.55f)) {
+            Text("${greeting()}  ·  No ads", style = MaterialTheme.typography.titleSmall, color = glow)
+            if (v != null) {
+                Text(v.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    listOfNotNull(v.channelName.ifBlank { null }, Fmt.views(v.views).ifBlank { null }, v.uploaded, Fmt.duration(v.duration).ifBlank { null }).joinToString("  •  "),
+                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp),
+                )
+                val p = store.progressRatio(v.id)
+                if (p > 0.02f) Text("Resume · ${(p * 100).toInt()}% watched", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(top = 10.dp)
+                    .clip(RoundedCornerShape(50)).background(glow.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (loading) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp, color = glow)
+    }
+}
+
+@Composable
+private fun HomeRows(
+    modifier: Modifier, firstRow: String?, focus: FocusRequester, cw: List<Pair<Video, Float>>, recs: List<Video>,
+    because: List<Pair<String, List<Video>>>, s: List<Video>, charts: List<Pair<String, List<Video>>>, loading: Boolean,
+) {
+    val nav = LocalTvNav.current
+    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 64.dp)) {
         if (firstRow == "welcome") item {
             TvMessage(
                 "Bring your library to the TV",
@@ -149,7 +195,6 @@ fun HomeScreen() {
         because.firstOrNull()?.let { (title, videos) ->
             item(key = "because0") { VideoRowSection("Because you watched “${title.take(45)}”", videos) { i, _ -> nav.play(videos[i], videos) } }
         }
-        val s = subs.orEmpty()
         if (s.isNotEmpty()) item {
             VideoRowSection("From your subscriptions", s.take(30), firstFocus = if (firstRow == "subs") focus else null) { i, _ -> nav.play(s[i], s) }
         }
@@ -163,6 +208,8 @@ fun HomeScreen() {
             }
         }
         if (recs.size > 30) item { VideoRowSection("More for you", recs.drop(30)) { i, _ -> nav.play(recs[30 + i], recs) } }
+        // Shimmering placeholders while the rows are still loading.
+        if (loading && charts.isEmpty()) items(2) { SkeletonRow() }
     }
 }
 
@@ -521,6 +568,7 @@ fun SettingsScreen() {
         item { SettingRow("Captions (English)", if (data.captions) "On" else "Off") { com.vitube.tv.player.TvPlayer.setCaptions(!data.captions) } }
         item { SettingRow("SponsorBlock", if (data.sponsorBlock) "Skips sponsor reads and self-promotion" else "Off") { store.edit { it.copy(sponsorBlock = !it.sponsorBlock) } } }
         item { SettingRow("Autoplay next video", if (data.autoplay) "On" else "Off") { store.edit { it.copy(autoplay = !it.autoplay) } } }
+        item { SettingRow("Video previews", if (data.previews) "On · selected cards play a muted clip" else "Off") { store.edit { it.copy(previews = !it.previews) } } }
         item {
             SettingRow("Content region", REGIONS.firstOrNull { it.first == data.region }?.second ?: data.region) {
                 val i = REGIONS.indexOfFirst { it.first == data.region }.coerceAtLeast(0)

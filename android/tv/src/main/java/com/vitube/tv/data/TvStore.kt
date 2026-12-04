@@ -45,6 +45,8 @@ data class TvData(
     val captions: Boolean = false,
     val sponsorBlock: Boolean = true,
     val autoplay: Boolean = true,
+    /** Muted previews inside the selected card. */
+    val previews: Boolean = true,
     val autoUpdate: Boolean = true,
     val skippedUpdate: Int = 0,
     val region: String = "",

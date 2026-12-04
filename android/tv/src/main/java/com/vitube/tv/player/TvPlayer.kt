@@ -95,6 +95,8 @@ object TvPlayer {
     }
 
     fun play(video: Video, queue: List<Video> = emptyList(), startMs: Long? = null, audioOnly: Boolean = false) {
+        PreviewPlayer.stop()
+        autoplayCancelledFor = null
         saveProgress()
         retries = 0
         _now.value = TvNow(video, queue = queue, audioOnly = audioOnly)
@@ -251,8 +253,12 @@ object TvPlayer {
         if (i > 0) play(cur.queue[i - 1], cur.queue, audioOnly = cur.audioOnly) else player.seekTo(0)
     }
 
+    /** "Cancel" on the Up next card: this video won't move on by itself. */
+    var autoplayCancelledFor: String? = null
+
     private fun onEnded() {
         val cur = _now.value ?: return
+        if (autoplayCancelledFor == cur.video.id) return
         if (player.duration > 0) app.store.setProgress(cur.video.id, player.duration, player.duration)
         if (app.store.data.autoplay || cur.audioOnly) nextVideo()?.let { n -> messages.tryEmit("Up next: ${n.title}"); play(n, cur.queue, audioOnly = cur.audioOnly) }
     }
