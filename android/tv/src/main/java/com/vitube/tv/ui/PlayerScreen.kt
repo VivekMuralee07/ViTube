@@ -1,5 +1,7 @@
 package com.vitube.tv.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -216,7 +218,7 @@ fun PlayerScreen(onExit: () -> Unit) {
                     )
                 }
                 when (panel) {
-                    1 -> Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    1 -> Row(Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (cur?.audioOnly != true) TvButton("Quality · ${TvPlayer.qualityLabel(cur?.quality ?: 0)}", Icons.Default.HighQuality, focusRequester = panelFocus) { panel = 3 }
                         if (!cur?.chapters.isNullOrEmpty()) TvButton("Chapters", Icons.Default.List, focusRequester = if (cur?.audioOnly == true) panelFocus else null) { panel = 4 }
                         if (TvPlayer.audioTracks().size > 1) TvButton("Audio", Icons.Default.Language) { panel = 5 }
@@ -234,7 +236,7 @@ fun PlayerScreen(onExit: () -> Unit) {
                             if (cur.video.channelId.isNotBlank()) TvButton("Channel", Icons.Default.Person) { panel = 0; TvPlayer.stop(); nav.back(); nav.channel(cur.video.channelId) }
                         }
                     }
-                    3 -> Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    3 -> Row(Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         val qs = listOf(0) + (cur?.qualities ?: emptyList())
                         qs.forEachIndexed { i, q ->
                             TvButton(TvPlayer.qualityLabel(q) + if (q >= 2160) " 4K" else "", selected = q == (cur?.quality ?: 0), focusRequester = if (i == 0) panelFocus else null) {
@@ -249,7 +251,7 @@ fun PlayerScreen(onExit: () -> Unit) {
                             itemsIndexed(chapters) { i, c -> ChapterCard(c, if (i == 0) panelFocus else null) { p.seekTo(c.startSec * 1000L); panel = 0 } }
                         }
                     }
-                    5 -> Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    5 -> Row(Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvPlayer.audioTracks().forEachIndexed { i, (name, group, selected) ->
                             TvButton(name, selected = selected, focusRequester = if (i == 0) panelFocus else null) { TvPlayer.selectAudio(group); panel = 0 }
                         }
