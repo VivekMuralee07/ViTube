@@ -147,7 +147,13 @@ object YouTube {
     suspend fun stream(id: String, force: Boolean = false): StreamInfo = withContext(Dispatchers.IO) {
         val cached = streamCache[id]
         if (!force && cached != null && System.currentTimeMillis() - cached.first < 60 * 60_000) return@withContext cached.second
-        val info = StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id")
+        val info = try {
+            StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id")
+        } catch (e: Exception) {
+            // "Sign in to confirm you're not a bot": ask again as other YouTube apps.
+            if (!PlayerFallback.isBotCheck(e)) throw e
+            try { PlayerFallback.stream(id) } catch (f: Throwable) { e.addSuppressed(f); throw e }
+        }
         streamCache[id] = System.currentTimeMillis() to info
         info
     }

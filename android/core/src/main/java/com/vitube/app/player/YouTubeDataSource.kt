@@ -54,6 +54,7 @@ object YouTubeDataSource {
         if (YoutubeParsingHelper.isVisionOsStreamingUrl(url)) {
             headers["User-Agent"] = YoutubeParsingHelper.getVisionOsUserAgent(null)
         }
+        com.vitube.app.data.PlayerFallback.userAgentFor(url)?.let { headers["User-Agent"] = it }
         // The range now lives in the URL, so the request itself covers the whole response.
         return spec.buildUpon()
             .setUri(Uri.parse(sb.toString()))
