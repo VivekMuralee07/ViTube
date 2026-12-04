@@ -135,7 +135,7 @@ object PlayerFallback {
         info.viewCount = details.str("viewCount")?.toLongOrNull() ?: -1L
         info.uploaderName = details.str("author").orEmpty()
         details.str("channelId")?.let { info.uploaderUrl = "https://www.youtube.com/channel/$it" }
-        info.description = Description(details.str("shortDescription").orEmpty(), Description.PLAIN_TEXT)
+        info.description = Description(details.str("shortDescription").orEmpty(), Description.Type.PLAIN_TEXT)
         info.thumbnails = details.obj("thumbnail").arr("thumbnails").objects().mapNotNull { t ->
             val url = t.str("url") ?: return@mapNotNull null
             val h = t.optInt("height", -1)
