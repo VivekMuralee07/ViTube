@@ -52,6 +52,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -197,6 +202,11 @@ fun SearchScreen(music: Boolean = false) {
     var next by remember { mutableStateOf<(suspend () -> Paged<Item>)?>(null) }
     var loading by remember { mutableStateOf(false) }
     var systemKeyboard by remember { mutableStateOf(false) }
+    var searchId by remember { mutableStateOf(0) }
+    var jumpToResults by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val firstResult = remember { FocusRequester() }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val keyFocus = rememberInitialFocus(Unit)
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -209,7 +219,13 @@ fun SearchScreen(music: Boolean = false) {
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, if (music) "Search songs" else "Search YouTube"))
         }.onFailure { nav.message("Voice search isn't available on this TV") }
     }
-    fun submit(q: String) { if (q.isNotBlank()) { text = q; query = q; store.addSearch(q) } }
+    // Pressing Search / Enter always searches (even the same words again) and jumps to the results.
+    fun submit(q: String) {
+        val t = q.trim()
+        if (t.isBlank()) { nav.message("Type something to search"); return }
+        text = t; query = t; searchId++; jumpToResults = true; store.addSearch(t)
+        keyboardController?.hide()
+    }
     // Requests from Google Assistant / the remote's search key
     val pending by SearchRequests.query.collectAsState()
     val voiceNow by SearchRequests.voice.collectAsState()
@@ -221,12 +237,18 @@ fun SearchScreen(music: Boolean = false) {
         // Results follow your typing after a short pause.
         delay(900); if (text.length >= 3 && text != query) query = text
     }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, searchId) {
         if (query.isBlank()) return@LaunchedEffect
         results.clear(); next = null; loading = true
         runCatching { if (music) YouTube.musicSearch(query) else YouTube.search(query, SearchFilter.VIDEOS).first }
             .onSuccess { p -> results.addAll(p.items.filterIsInstance<Item.V>().map { it.video }.filterNot { it.isShort }); next = p.next }
+            .onFailure { nav.message("Search didn't work: ${it.message ?: "check the internet connection"}") }
         loading = false
+        if (jumpToResults) {
+            jumpToResults = false
+            if (results.isEmpty()) { if (!loading) nav.message("No results for “$query”") }
+            else { systemKeyboard = false; listState.animateScrollToItem(1); delay(80); runCatching { firstResult.requestFocus() } }
+        }
     }
     fun key(k: String) = when (k) {
         "␣" -> text += " "
@@ -236,7 +258,7 @@ fun SearchScreen(music: Boolean = false) {
         else -> text += k
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp)) {
         item {
             Column(Modifier.padding(top = 28.dp)) {
                 Text(if (music) "Search songs" else "Search", style = MaterialTheme.typography.headlineMedium)
@@ -259,8 +281,14 @@ fun SearchScreen(music: Boolean = false) {
                         }
                         if (systemKeyboard) OutlinedTextField(
                             text, { text = it }, singleLine = true, placeholder = { Text("Type here") }, shape = RoundedCornerShape(50),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(text) }),
-                            modifier = Modifier.width(470.dp),
+                            // TV keyboards send different "enter" actions (Search, Go, Done or a plain Enter key): all of them search.
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submit(text) }, onGo = { submit(text) }, onDone = { submit(text) }, onSend = { submit(text) }),
+                            modifier = Modifier.width(470.dp).onPreviewKeyEvent { e ->
+                                val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
+                                if (enter && e.type == KeyEventType.KeyUp) submit(text)
+                                enter
+                            },
                         )
                     }
                     // suggestions / recent searches
@@ -277,7 +305,7 @@ fun SearchScreen(music: Boolean = false) {
         items(results.chunked(4).size) { r ->
             val row = results.chunked(4)[r]
             Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                row.forEach { v -> VideoCard(v, width = 360.dp, progress = store.progressRatio(v.id)) { nav.play(v, results.toList(), music = music) } }
+                row.forEachIndexed { c, v -> VideoCard(v, width = 360.dp, progress = store.progressRatio(v.id), focusRequester = if (r == 0 && c == 0) firstResult else null) { nav.play(v, results.toList(), music = music) } }
             }
         }
         if (loading) item { CircularProgressIndicator(Modifier.padding(24.dp)) }

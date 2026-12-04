@@ -144,7 +144,7 @@ fun TvButton(label: String, icon: ImageVector? = null, selected: Boolean = false
     ) {
         val c = if (focused) Color(0xFF111111) else MaterialTheme.colorScheme.onSurface
         if (icon != null) Icon(icon, null, tint = c, modifier = Modifier.size(22.dp).padding(end = 0.dp))
-        Text((if (icon != null) "  " else "") + label, color = c, style = MaterialTheme.typography.labelLarge)
+        Text((if (icon != null) "  " else "") + label, color = c, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

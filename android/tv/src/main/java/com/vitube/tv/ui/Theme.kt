@@ -44,4 +44,6 @@ private val Type = Typography().run {
 
 /** Always dark: TVs are usually watched in dim rooms. */
 @Composable
-fun TvTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = Colors, typography = Type, content = content)
+fun TvTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = Colors, typography = Type) {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Colors.onBackground, content = content)
+}
