@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.vitube.tv.ui
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -136,6 +138,9 @@ fun VideoCard(video: Video, width: Dp = 280.dp, progress: Float = 0f, focusReque
     }
 }
 
+/** How rows scroll sideways (set by lists that change how they scroll up and down). */
+val LocalRowScroll = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.foundation.gestures.BringIntoViewSpec?> { null }
+
 /** A titled row of videos. */
 @Composable
 fun VideoRowSection(
@@ -148,11 +153,16 @@ fun VideoRowSection(
     if (videos.isEmpty()) return
     Column(Modifier.padding(top = 22.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 6.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            itemsIndexed(videos, key = { i, v -> "$i${v.id}" }) { i, v ->
-                VideoCard(v, progress = progress(v), focusRequester = if (i == 0) firstFocus else null) { onClick(i, v) }
+        // Rows scroll sideways normally even inside a list that snaps rows to the top.
+        val rowSpec = LocalRowScroll.current
+        val row = @Composable {
+            LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                itemsIndexed(videos, key = { i, v -> "$i${v.id}" }) { i, v ->
+                    VideoCard(v, progress = progress(v), focusRequester = if (i == 0) firstFocus else null) { onClick(i, v) }
+                }
             }
         }
+        if (rowSpec != null) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) { row() } else row()
     }
 }
 
