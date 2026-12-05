@@ -188,6 +188,19 @@ fun HomeScreen() {
     }
     // Tapping the Home tab while already on Home: back to the top with a fresh mix.
     LaunchedEffect(Unit) { com.vitube.app.ui.homeReselect.collect { chip = "foryou"; reshuffle() } }
+    // Muted previews of the centred card play only while Home is showing and the app is in front.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> com.vitube.app.player.CardPreview.onHome = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> { com.vitube.app.player.CardPreview.onHome = false; com.vitube.app.player.CardPreview.reset() }
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs); com.vitube.app.player.CardPreview.onHome = false; com.vitube.app.player.CardPreview.reset() }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar()

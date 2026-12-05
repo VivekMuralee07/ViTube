@@ -90,6 +90,7 @@ dependencies {
     implementation(libs.media3.ui)
 
     implementation(libs.coil.compose)
+    implementation(libs.haze)
     implementation(libs.coil.okhttp)
     implementation(libs.okhttp)
     implementation(libs.serialization.json)

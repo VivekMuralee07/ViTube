@@ -46,6 +46,8 @@ import com.vitube.app.data.YouTube
 import com.vitube.app.ui.LocalNav
 import com.vitube.app.ui.components.Avatar
 import com.vitube.app.ui.components.Fmt
+import com.vitube.app.ui.components.fadeInOnce
+import com.vitube.app.ui.components.openOrigin
 import com.vitube.app.ui.components.VideoThumbImage
 import com.vitube.app.ui.components.rememberThumbColor
 import com.vitube.app.ui.components.statsLine
@@ -105,7 +107,7 @@ fun ShelfSection(title: String, action: Pair<String, () -> Unit>? = null, conten
 fun ShelfVideoCard(video: Video, queue: List<Video>, title: String?, progress: Float = 0f, width: androidx.compose.ui.unit.Dp = 240.dp) {
     val nav = LocalNav.current
     androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
-    Column(Modifier.width(width).clip(RoundedCornerShape(16.dp)).clickable { nav.play(video, queue, title) }) {
+    Column(Modifier.width(width).fadeInOnce().clip(RoundedCornerShape(16.dp)).openOrigin().clickable { nav.play(video, queue, title) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             VideoThumbImage(video, Modifier.fillMaxSize())
             if (video.duration > 0) Text(

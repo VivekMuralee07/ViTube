@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -541,7 +542,7 @@ private fun FullscreenEffect(fullscreen: Boolean) {
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun WatchDetails(onQuality: () -> Unit) {
     val now by PlayerManager.now.collectAsStateWithLifecycle()
@@ -555,6 +556,21 @@ private fun WatchDetails(onQuality: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val context = LocalContext.current
     var descOpen by remember(v.id) { mutableStateOf(false) }
+    // Title and description unfold in place; the full sheet is one more tap away.
+    var titleExpanded by remember(v.id) { mutableStateOf(false) }
+    var descExpanded by remember(v.id) { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    // Current chapter (highlighted and kept in view in the chapters strip).
+    var chapterIndex by remember(v.id) { mutableIntStateOf(-1) }
+    LaunchedEffect(v.id, cur.chapters) {
+        val chapters = cur.chapters
+        if (chapters.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val pos = PlayerManager.player.currentPosition
+            chapterIndex = chapters.indexOfLast { it.startSec * 1000L <= pos }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     var commentsOpen by remember(v.id) { mutableStateOf(false) }
     var playlistDialog by remember { mutableStateOf(false) }
     var votes by remember(v.id) { mutableStateOf<Votes?>(null) }
@@ -577,11 +593,11 @@ private fun WatchDetails(onQuality: () -> Unit) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         // title + stats: tap for the full description
         item {
-            Column(Modifier.clickable { descOpen = true }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.clickable { titleExpanded = !titleExpanded }.animateContentSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(v.title.ifBlank { "Loading…" }, style = MaterialTheme.typography.titleLarge, maxLines = if (titleExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Text(
-                        listOf(Fmt.views(v.views), Fmt.ago(v.uploadedAt, v.uploaded)).filter { it.isNotBlank() }.joinToString(" • ") + "  ·  more",
+                        listOf(Fmt.views(v.views), Fmt.ago(v.uploadedAt, v.uploaded)).filter { it.isNotBlank() }.joinToString(" • ") + if (titleExpanded) "" else "  ·  more",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                     )
                 }
@@ -638,6 +654,7 @@ private fun WatchDetails(onQuality: () -> Unit) {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
                     PillButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likeCount?.let { Fmt.count(it) } ?: "Like", selected = liked) {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
                         snackbar(if (app.library.toggleLike(v)) "Added to Liked videos" else "Removed from Liked videos")
                     }
                 }
@@ -652,9 +669,9 @@ private fun WatchDetails(onQuality: () -> Unit) {
         if (info != null) item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f), shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clickable { descOpen = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clickable { descExpanded = !descExpanded },
             ) {
-                Column(Modifier.padding(14.dp)) {
+                Column(Modifier.animateContentSize().padding(14.dp)) {
                     Text(
                         listOfNotNull(
                             info.viewCount.takeIf { it >= 0 }?.let { "%,d views".format(it) },
@@ -664,17 +681,28 @@ private fun WatchDetails(onQuality: () -> Unit) {
                         style = MaterialTheme.typography.labelLarge,
                     )
                     val text = remember(info.id) { htmlToText(info.description?.content()) }
-                    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                    Text("Show more", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
+                    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = if (descExpanded) 40 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (descExpanded) "Show less" else "Show more", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                        if (descExpanded) TextButton(onClick = { descOpen = true }) { Text("Full description, links and tags") }
+                    }
                 }
             }
         }
         // chapters strip
         if (cur.chapters.isNotEmpty()) item {
             Text("Chapters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(cur.chapters) { c ->
-                    Column(Modifier.width(156.dp).clip(RoundedCornerShape(14.dp)).clickable { PlayerManager.player.seekTo(c.startSec * 1000L) }) {
+            val chapterRow = rememberLazyListState()
+            LaunchedEffect(chapterIndex) { if (chapterIndex >= 0) chapterRow.animateScrollToItem((chapterIndex - 1).coerceAtLeast(0)) }
+            LazyRow(state = chapterRow, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(cur.chapters) { ci, c ->
+                    val current = ci == chapterIndex
+                    Column(
+                        Modifier.width(156.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { PlayerManager.player.seekTo(c.startSec * 1000L); chapterIndex = ci }
+                            .padding(if (current) 4.dp else 0.dp),
+                    ) {
                         Box {
                             if (c.thumbnail != null) AsyncImage(c.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)))
                             else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
@@ -683,7 +711,11 @@ private fun WatchDetails(onQuality: () -> Unit) {
                                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 5.dp, vertical = 1.dp),
                             )
                         }
-                        Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                            color = if (current) MaterialTheme.colorScheme.onPrimaryContainer else Color.Unspecified,
+                            fontWeight = if (current) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                        )
                     }
                 }
             }
@@ -731,10 +763,10 @@ private fun WatchDetails(onQuality: () -> Unit) {
             }
             item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         }
-        // up next
-        item {
+        // up next: stays pinned at the top while you scroll through the suggestions
+        stickyHeader(key = "upnext") {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp), shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
                 Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -745,6 +777,8 @@ private fun WatchDetails(onQuality: () -> Unit) {
             }
         }
         items(filter(cur.related).filterNot { it is Item.V && it.video.isShort }, key = { it.hashCode() }) { ItemView(it, layout = "row") }
+        // Suggestions still loading: placeholder rows in their shape.
+        if (cur.related.isEmpty() && (cur.loading || info == null)) items(5) { com.vitube.app.ui.components.SkeletonRow() }
     }
     }
 
