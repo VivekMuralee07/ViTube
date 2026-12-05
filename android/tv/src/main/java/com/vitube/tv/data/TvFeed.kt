@@ -13,8 +13,46 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
-/** The rows on the TV's Home screen. */
+@kotlinx.serialization.Serializable
+private class SavedRow(val title: String, val videos: List<Video>)
+
+@kotlinx.serialization.Serializable
+private class SavedHome(
+    val recommended: List<Video> = emptyList(),
+    val because: List<SavedRow> = emptyList(),
+    val subscriptions: List<Video>? = null,
+    val charts: List<SavedRow> = emptyList(),
+)
+
+/**
+ * The rows on the TV's Home screen. The last Home is saved on the TV and shown the moment the app
+ * opens; fresh rows are then fetched in the background and swapped in.
+ */
 object TvFeed {
+    private var file: java.io.File? = null
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    /** Shows the Home saved last time (call at app start, before anything is drawn). */
+    fun init(context: android.content.Context) {
+        val f = java.io.File(context.filesDir, "tv_home.json"); file = f
+        runCatching {
+            val h = json.decodeFromString(SavedHome.serializer(), f.readText())
+            recommended.value = h.recommended
+            becauseRows.value = h.because.map { it.title to it.videos }
+            subscriptions.value = h.subscriptions
+            charts.value = h.charts.map { it.title to it.videos }
+        }
+    }
+
+    private fun save() {
+        val f = file ?: return
+        val h = SavedHome(
+            recommended.value.take(60), becauseRows.value.map { SavedRow(it.first, it.second) },
+            subscriptions.value?.take(60), charts.value.map { SavedRow(it.first, it.second.take(25)) },
+        )
+        runCatching { f.writeText(json.encodeToString(SavedHome.serializer(), h)) }
+    }
+
     /** Related videos of what you watched most recently (newest first). */
     val recommended = MutableStateFlow<List<Video>>(emptyList())
     /** Latest uploads from your subscriptions. */
@@ -44,6 +82,7 @@ object TvFeed {
                 val c = async { if (force || charts.value.isEmpty() || System.currentTimeMillis() - chartsAt > 30 * 60_000) loadCharts() }
                 a.await(); b.await(); c.await()
             }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { save() }
         } finally { _loading.value = false }
     }
 
@@ -83,7 +122,16 @@ object TvFeed {
         val k = subs.joinToString { it.id }
         if (subs.isEmpty()) { subscriptions.value = emptyList(); return }
         if (!force && k == subsKey && subscriptions.value != null && System.currentTimeMillis() - subsAt < 15 * 60_000) return
-        runCatching { YouTube.subscriptionFeed(subs) { _, partial -> if (subscriptions.value.isNullOrEmpty() && partial.isNotEmpty()) subscriptions.value = partial } }
+        // With nothing on screen yet, the row fills in as channels answer (every ~0.7 s);
+        // otherwise the saved row stays until the new one is complete.
+        val growing = subscriptions.value.isNullOrEmpty()
+        var shownAt = 0L
+        runCatching {
+            YouTube.subscriptionFeed(subs) { _, partial ->
+                val now = System.currentTimeMillis()
+                if (growing && partial.isNotEmpty() && now - shownAt > 700) { shownAt = now; subscriptions.value = partial.filterNot { v -> v.isShort } }
+            }
+        }
             .onSuccess { subscriptions.value = it.filterNot { v -> v.isShort }; subsKey = k; subsAt = System.currentTimeMillis() }
             .onFailure { if (subscriptions.value == null) subscriptions.value = emptyList() }
     }
@@ -97,10 +145,13 @@ object TvFeed {
     private suspend fun loadCharts() {
         val history = TvApp.instance.store.data.history.map { it.video }
         val topics = com.vitube.app.data.Topics.ranked(history).take(10)
+        val fresh = charts.value.isEmpty()
         val out = coroutineScope {
-            val rows = async { com.vitube.app.data.Topics.rows(topics) }
             val pods = async { runCatching { com.vitube.app.data.Podcasts.latest(25) }.getOrDefault(emptyList()) }
-            val r = rows.await().toMutableList()
+            // Your top 3 categories first (shown straight away on a first start), then the rest.
+            val first = com.vitube.app.data.Topics.rows(topics.take(3)).toMutableList()
+            if (fresh && first.isNotEmpty()) charts.value = first.toList()
+            val r = (first + com.vitube.app.data.Topics.rows(topics.drop(3))).toMutableList()
             val p = pods.await()
             if (p.isNotEmpty()) r.add(minOf(2, r.size), "Podcasts" to p)
             r

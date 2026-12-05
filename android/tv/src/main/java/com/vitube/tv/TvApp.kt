@@ -1,5 +1,6 @@
 package com.vitube.tv
 
+import kotlinx.coroutines.launch
 import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -45,6 +46,11 @@ class TvApp : Application(), SingletonImageLoader.Factory {
         com.vitube.app.data.Signals.init(this)
         com.vitube.app.data.Cellular.init(this, http)
         TvPlayer.init(this)
+        // Home opens instantly with the rows saved last time, and fresh ones start loading
+        // during the intro instead of after it.
+        com.vitube.app.data.Relevance.init(filesDir)
+        com.vitube.tv.data.TvFeed.init(this)
+        kotlinx.coroutines.MainScope().launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.vitube.tv.data.TvFeed.load() } }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
