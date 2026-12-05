@@ -1,8 +1,16 @@
 package com.vitube.app.ui.components
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.composed
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -170,8 +178,21 @@ fun Video.statsLine(): String = listOf(Fmt.views(views), Fmt.ago(uploadedAt, upl
 fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList()) {
     val nav = LocalNav.current
     androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
-    Column(Modifier.fillMaxWidth().clickable { nav.play(video, queue, queueTitle) }.padding(top = 4.dp, bottom = 16.dp)) {
-        Thumbnail(video, Modifier.fillMaxWidth().padding(horizontal = 12.dp), corner = 18.dp)
+    val menu = remember { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    Column(Modifier.fillMaxWidth().fadeInOnce().combinedClickable(onClick = { nav.play(video, queue, queueTitle) }, onLongClick = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); menu.value = true }).padding(top = 4.dp, bottom = 16.dp)) {
+        val previews = com.vitube.app.player.CardPreview.onHome
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).openOrigin()) {
+            Thumbnail(video, Modifier.fillMaxWidth().then(if (previews) Modifier.previewTracker(video) else Modifier), corner = 18.dp)
+            // Muted preview over the thumbnail once its first frame is ready.
+            if (previews && com.vitube.app.player.CardPreview.readyId == video.id) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx -> android.view.TextureView(ctx).also { com.vitube.app.player.CardPreview.player(ctx).setVideoTextureView(it) } },
+                    onRelease = { tv -> com.vitube.app.player.CardPreview.player(tv.context).clearVideoTextureView(tv) },
+                    modifier = Modifier.matchParentSize().clip(RoundedCornerShape(18.dp)),
+                )
+            }
+        }
         Row(Modifier.padding(start = 14.dp, top = 10.dp)) {
             if (video.channelId.isNotBlank()) {
                 Avatar(video.channelAvatar, video.channelName, 40.dp, Modifier.clickable { nav.channel(video.channelId) })
@@ -185,7 +206,7 @@ fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            VideoMenu(video, extraMenu)
+            VideoMenu(video, extraMenu, menu)
         }
     }
 }
@@ -194,11 +215,15 @@ fun VideoCard(video: Video, queue: List<Video> = emptyList(), queueTitle: String
 fun VideoRow(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null, extraMenu: List<MenuAction> = emptyList(), highlighted: Boolean = false, onClick: (() -> Unit)? = null) {
     val nav = LocalNav.current
     androidx.compose.runtime.LaunchedEffect(video.id) { com.vitube.app.data.Signals.seen(video.id) }
+    val menu = remember { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
     Row(
         Modifier
             .fillMaxWidth()
+            .fadeInOnce()
             .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
-            .clickable { onClick?.invoke() ?: nav.play(video, queue, queueTitle) }
+            .openOrigin()
+            .combinedClickable(onClick = { onClick?.invoke() ?: nav.play(video, queue, queueTitle) }, onLongClick = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); menu.value = true })
             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
     ) {
         Thumbnail(video, Modifier.width(164.dp), corner = 14.dp)
@@ -210,16 +235,17 @@ fun VideoRow(video: Video, queue: List<Video> = emptyList(), queueTitle: String?
             val stats = video.statsLine()
             if (stats.isNotBlank()) Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        VideoMenu(video, extraMenu)
+        VideoMenu(video, extraMenu, menu)
     }
 }
 
 data class MenuAction(val label: String, val icon: ImageVector, val action: () -> Unit)
 
 @Composable
-fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList()) {
+fun VideoMenu(video: Video, extra: List<MenuAction> = emptyList(), openState: androidx.compose.runtime.MutableState<Boolean>? = null) {
     val nav = LocalNav.current
-    var open by remember { mutableStateOf(false) }
+    val ownState = remember { mutableStateOf(false) }
+    var open by (openState ?: ownState)
     var playlistDialog by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val context = LocalContext.current
@@ -324,8 +350,10 @@ fun SubscribeButton(channel: Channel, small: Boolean = false) {
     val subscribed = lib.subscriptions.any { it.id == channel.id }
     val snackbar = LocalSnackbar.current
     val (scale, bounce) = rememberBounce()
+    val view = androidx.compose.ui.platform.LocalView.current
     val onClick = {
         bounce()
+        view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         val now = app.library.toggleSubscription(channel)
         snackbar(if (now) "Subscribed to ${channel.name}" else "Unsubscribed")
     }
@@ -478,4 +506,36 @@ fun LoadMoreEffect(state: LazyListState, enabled: Boolean, onLoadMore: suspend (
                 }
             }
     }
+}
+
+
+/** Reports where this card's thumbnail is, so the one nearest the middle of the screen can preview. */
+fun Modifier.previewTracker(video: Video): Modifier = composed {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val screenH = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
+    androidx.compose.runtime.DisposableEffect(video.id) { onDispose { com.vitube.app.player.CardPreview.report(context, video, null) } }
+    onGloballyPositioned { c ->
+        val b = c.boundsInWindow()
+        val fullyShown = b.height >= c.size.height * 0.9f
+        com.vitube.app.player.CardPreview.report(context, video, if (fullyShown) kotlin.math.abs(b.center.y - screenH / 2f) / screenH else null)
+    }
+}
+
+/** Remembers where a video card is on screen when touched, so the player can grow out of it. */
+fun Modifier.openOrigin(): Modifier = composed {
+    var bounds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    onGloballyPositioned { bounds = it.boundsInWindow() }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                com.vitube.app.ui.OpenOrigin.set(bounds)
+            }
+        }
+}
+
+/** Cards fade in the first time they appear. */
+fun Modifier.fadeInOnce(): Modifier = composed {
+    val alpha = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { alpha.animateTo(1f, androidx.compose.animation.core.tween(260)) }
+    graphicsLayer { this.alpha = alpha.value }
 }

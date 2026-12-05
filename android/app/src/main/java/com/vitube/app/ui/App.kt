@@ -64,6 +64,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +108,7 @@ import kotlinx.coroutines.launch
 /** Navigation actions available to every screen. */
 class Nav(private val nav: NavHostController) {
     fun play(video: Video, queue: List<Video> = emptyList(), queueTitle: String? = null) {
+        com.vitube.app.player.CardPreview.reset()
         PlayerManager.play(video, queue, queueTitle)
         watch()
     }
@@ -183,65 +193,70 @@ fun ViTubeAppUi(inPip: Boolean) {
 
     CompositionLocalProvider(LocalNav provides nav, LocalSnackbar provides showSnack, LocalPip provides inPip, LocalBarsVisible provides barsVisible) {
         UpdateDialog()
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().onSizeChanged { OpenOrigin.windowW = it.width.toFloat(); OpenOrigin.windowH = it.height.toFloat() }) {
+        val haze = dev.chrisbanes.haze.rememberHazeState()
+        val showBar = !onWatch && !inPip
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHost) },
+            snackbarHost = { SnackbarHost(snackbarHost, Modifier.padding(bottom = if (showBar && barsVisible) 96.dp else 0.dp)) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (!onWatch && !inPip) androidx.compose.animation.AnimatedVisibility(
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                NavHost(navController, startDestination = "home", modifier = Modifier.fillMaxSize().hazeSource(haze).nestedScroll(scrollHider)) {
+                    composable("home") { HomeScreen() }
+                    composable("subscriptions") { SubscriptionsScreen() }
+                    composable("explore") { ExploreScreen() }
+                    composable("podcasts") { com.vitube.app.ui.screens.PodcastsScreen() }
+                    composable("library") { LibraryScreen() }
+                    composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
+                    composable("music") { com.vitube.app.ui.screens.MusicScreen() }
+                    composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
+                    composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
+                    // Opening a video: the player grows in; leaving it shrinks away.
+                    composable(
+                        "watch",
+                        enterTransition = { OpenOrigin.enter() },
+                        exitTransition = { androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(220), targetScale = 0.9f) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) },
+                        // Leaving the player (back, or the predictive back gesture): it shrinks down toward the mini player.
+                        popExitTransition = {
+                            androidx.compose.animation.scaleOut(
+                                androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                targetScale = 0.3f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (floating) 0.95f else 0.5f, 0.95f),
+                            ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(300))
+                        },
+                    ) { WatchScreen() }
+                    composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }
+                    composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) }
+                    composable("local/{id}") { LocalPlaylistScreen(it.arguments?.getString("id").orEmpty()) }
+                    composable("history") { HistoryScreen() }
+                    composable("channels") { ChannelsScreen() }
+                    composable("settings") { SettingsScreen() }
+                    composable("import") { ImportScreen() }
+                    composable("notifications") { com.vitube.app.ui.screens.NotificationsScreen() }
+                }
+                // Floating, see-through tab bar (the page shows blurred behind it); slides away while scrolling down.
+                if (showBar) androidx.compose.animation.AnimatedVisibility(
                     barsVisible,
-                    enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
-                    exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
-                ) { Column {
-                    if (route != "shorts" && !floating) MiniPlayer(onExpand = { nav.watch() }, onPopOut = { setFloating(true) })
-                    NavigationBar {
-                        TABS.forEach { t ->
-                            val sel = route == t.route
-                            NavigationBarItem(
-                                selected = sel,
-                                onClick = {
-                                    if (sel) {
-                                        if (t.route == "home") homeReselect.tryEmit(Unit)
-                                    } else {
-                                        navController.navigate(t.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                },
-                                icon = { Icon(if (sel) t.selected else t.icon, null) },
-                                label = { Text(t.label, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
-                            )
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = slideInVertically { it } + androidx.compose.animation.fadeIn(),
+                    exit = slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+                ) {
+                    Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        if (route != "shorts" && !floating) Box(Modifier.padding(bottom = 8.dp)) {
+                            MiniPlayer(onExpand = { nav.watch() }, onPopOut = { setFloating(true) })
+                        }
+                        FloatingTabBar(route, haze) { t, sel ->
+                            if (sel) {
+                                if (t.route == "home") homeReselect.tryEmit(Unit)
+                            } else {
+                                navController.navigate(t.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
                         }
                     }
-                } }
-            },
-        ) { padding ->
-            NavHost(navController, startDestination = "home", modifier = Modifier.padding(padding).nestedScroll(scrollHider)) {
-                composable("home") { HomeScreen() }
-                composable("subscriptions") { SubscriptionsScreen() }
-                composable("explore") { ExploreScreen() }
-                composable("podcasts") { com.vitube.app.ui.screens.PodcastsScreen() }
-                composable("library") { LibraryScreen() }
-                composable("shorts") { com.vitube.app.ui.screens.ShortsScreen() }
-                composable("music") { com.vitube.app.ui.screens.MusicScreen() }
-                composable("downloads") { com.vitube.app.ui.screens.DownloadsScreen() }
-                composable("search?q={q}") { SearchScreen(it.arguments?.getString("q").orEmpty()) }
-                // Opening a video: the player grows in; leaving it shrinks away.
-                composable(
-                    "watch",
-                    enterTransition = { androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(280), initialScale = 0.86f) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) },
-                    exitTransition = { androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(220), targetScale = 0.9f) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) },
-                ) { WatchScreen() }
-                composable("channel/{id}") { ChannelScreen(Uri.decode(it.arguments?.getString("id").orEmpty())) }
-                composable("playlist/{id}") { PlaylistScreen(it.arguments?.getString("id").orEmpty()) }
-                composable("local/{id}") { LocalPlaylistScreen(it.arguments?.getString("id").orEmpty()) }
-                composable("history") { HistoryScreen() }
-                composable("channels") { ChannelsScreen() }
-                composable("settings") { SettingsScreen() }
-                composable("import") { ImportScreen() }
-                composable("notifications") { com.vitube.app.ui.screens.NotificationsScreen() }
+                }
             }
         }
         if (floating && !onWatch && !inPip && route != "shorts") FloatingPlayer(onExpand = { nav.watch() }, onDock = { setFloating(false) })
@@ -253,6 +268,62 @@ fun ViTubeAppUi(inPip: Boolean) {
             com.vitube.app.R.drawable.logo_mark, listOf("Vi" to Color.White, "Tube" to Color(0xFFFF3B47)),
             com.vitube.app.ui.theme.Outfit, listOf(Color(0xFF6D3AE0), Color(0xFFD7357F), Color(0xFFFF4A3D)),
         ) { Intro.shown = true; intro = false }
+        }
+    }
+}
+
+/** Rounded, floating tab bar with a blurred see-through background and a highlight that slides to the selected tab. */
+@Composable
+private fun FloatingTabBar(route: String?, haze: dev.chrisbanes.haze.HazeState, onTab: (Tab, Boolean) -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val scheme = MaterialTheme.colorScheme
+    val selected = TABS.indexOfFirst { it.route == route }
+    val shape = RoundedCornerShape(28.dp)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxWidth().height(66.dp)
+            .shadow(14.dp, shape, clip = false)
+            .clip(shape)
+            .hazeEffect(haze, style = dev.chrisbanes.haze.HazeStyle(
+                backgroundColor = scheme.surface,
+                tint = dev.chrisbanes.haze.HazeTint(scheme.surfaceContainer.copy(alpha = 0.72f)),
+                blurRadius = 24.dp,
+            ))
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape),
+    ) {
+        val tabW = maxWidth / TABS.size
+        val x by androidx.compose.animation.core.animateDpAsState(
+            tabW * selected.coerceAtLeast(0),
+            androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 500f), label = "tab",
+        )
+        // The sliding pill behind the selected tab.
+        if (selected >= 0) Box(
+            Modifier.offset(x = x).width(tabW).fillMaxHeight().padding(horizontal = 6.dp, vertical = 7.dp)
+                .clip(RoundedCornerShape(22.dp)).background(scheme.secondaryContainer.copy(alpha = 0.9f)),
+        )
+        Row(Modifier.fillMaxSize()) {
+            TABS.forEachIndexed { i, t ->
+                val sel = i == selected
+                val tint by androidx.compose.animation.animateColorAsState(if (sel) scheme.onSecondaryContainer else scheme.onSurfaceVariant, label = "tint")
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = androidx.compose.material3.ripple(bounded = false, radius = 32.dp),
+                        ) {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            onTab(t, sel)
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    Icon(if (sel) t.selected else t.icon, t.label, tint = tint, modifier = Modifier.size(24.dp))
+                    Text(
+                        t.label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+                        overflow = TextOverflow.Clip, modifier = Modifier.padding(top = 2.dp),
+                        fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                    )
+                }
+            }
         }
     }
 }
@@ -367,7 +438,7 @@ private fun MiniPlayer(onExpand: () -> Unit, onPopOut: () -> Unit) {
     }
     AnimatedVisibility(now != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
         val v = now?.video ?: return@AnimatedVisibility
-        Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Surface(tonalElevation = 3.dp, shadowElevation = 6.dp, color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp)) {
             Column {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp), drawStopIndicator = {}, gapSize = 0.dp)
                 Row(Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {

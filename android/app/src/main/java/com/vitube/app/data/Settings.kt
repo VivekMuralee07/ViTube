@@ -64,6 +64,8 @@ data class AppSettings(
     val sbSkip: Set<String> = SB_DEFAULT_SKIP,
     val dislikes: Boolean = true,
     val hideShorts: Boolean = false,
+    /** Muted previews of the video card in the middle of the screen: 0 off, 1 on Wi-Fi only, 2 always. */
+    val previews: Int = 1,
     val hideWatched: Boolean = false,
     val showComments: Boolean = true,
     val pauseHistory: Boolean = false,
@@ -98,6 +100,7 @@ class SettingsStore(private val context: Context) {
         val sbSkip = stringSetPreferencesKey("sbSkip")
         val dislikes = booleanPreferencesKey("dislikes")
         val hideShorts = booleanPreferencesKey("hideShorts")
+        val previews = intPreferencesKey("previews")
         val hideWatched = booleanPreferencesKey("hideWatched")
         val comments = booleanPreferencesKey("comments")
         val pauseHistory = booleanPreferencesKey("pauseHistory")
@@ -133,6 +136,7 @@ class SettingsStore(private val context: Context) {
             sbSkip = this[K.sbSkip] ?: d.sbSkip,
             dislikes = this[K.dislikes] ?: d.dislikes,
             hideShorts = this[K.hideShorts] ?: d.hideShorts,
+            previews = this[K.previews] ?: d.previews,
             hideWatched = this[K.hideWatched] ?: d.hideWatched,
             showComments = this[K.comments] ?: d.showComments,
             pauseHistory = this[K.pauseHistory] ?: d.pauseHistory,
@@ -173,6 +177,7 @@ class SettingsStore(private val context: Context) {
                 p[K.sbSkip] = s.sbSkip
                 p[K.dislikes] = s.dislikes
                 p[K.hideShorts] = s.hideShorts
+                p[K.previews] = s.previews
                 p[K.hideWatched] = s.hideWatched
                 p[K.comments] = s.showComments
                 p[K.pauseHistory] = s.pauseHistory
