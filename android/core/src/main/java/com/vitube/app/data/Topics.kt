@@ -3,6 +3,8 @@ package com.vitube.app.data
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
@@ -141,9 +143,41 @@ object Relevance {
 
     private val cache = ConcurrentHashMap<String, List<Video>>()
 
+    @kotlinx.serialization.Serializable
+    private class Saved(val at: Long, val videos: List<Video>)
+    private var file: java.io.File? = null
+    private val saved = ConcurrentHashMap<String, Saved>()
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val DAY = 24 * 3600_000L
+    private val saveScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var saveJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Keeps related lists on the device for a day: they hardly change, and fetching one means
+     * loading the whole video page, the slowest part of building Home.
+     */
+    fun init(dir: java.io.File) {
+        val f = java.io.File(dir, "related.json"); file = f
+        runCatching {
+            val now = System.currentTimeMillis()
+            json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), Saved.serializer()), f.readText()).forEach { (k, v) -> if (now - v.at < DAY) saved[k] = v }
+        }
+    }
+
+    private fun persist() {
+        val f = file ?: return
+        saveJob?.cancel()
+        saveJob = saveScope.launch {
+            kotlinx.coroutines.delay(3000)
+            val keep = saved.entries.sortedByDescending { it.value.at }.take(300).associate { it.key to it.value }
+            runCatching { f.writeText(json.encodeToString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), Saved.serializer()), keep)) }
+        }
+    }
+
     /** On-topic videos to watch after [seed] (related videos, filtered, topped up by a search). */
     suspend fun relatedFor(seed: Video, history: List<Video>, min: Int = 8): List<Video> {
         cache[seed.id]?.let { return it }
+        saved[seed.id]?.let { s -> if (System.currentTimeMillis() - s.at < DAY) { cache[seed.id] = s.videos; return s.videos } }
         val allowed = scripts(history)
         val related = runCatching { YouTube.related(YouTube.stream(seed.id)).filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList())
         var out = filter(seed, related, allowed)
@@ -152,7 +186,10 @@ object Relevance {
             val found = runCatching { YouTube.search(q, SearchFilter.VIDEOS).first.items.filterIsInstance<Item.V>().map { it.video } }.getOrDefault(emptyList())
             out = (out + found.filter { it.id != seed.id && (script(it.title).let { s -> s == null || s in allowed || s == script(seed.title) }) }).distinctBy { it.id }
         }
-        if (out.isNotEmpty()) cache[seed.id] = out
+        if (out.isNotEmpty()) {
+            cache[seed.id] = out
+            if (file != null) { saved[seed.id] = Saved(System.currentTimeMillis(), out); persist() }
+        }
         return out
     }
 }

@@ -150,7 +150,7 @@ fun HomeScreen() {
             }
         }
         Column(Modifier.fillMaxSize()) {
-            HomeHero(shown, loading)
+            HomeHero(shown, loading && recs.isEmpty() && charts.isEmpty())
             HomeRows(Modifier.weight(1f), firstRow, focus, cw, recs, because, subs.orEmpty(), charts, loading)
         }
     }

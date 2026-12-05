@@ -45,6 +45,7 @@ class ViTubeApp : Application(), SingletonImageLoader.Factory {
         // Ways past YouTube's "confirm you're not a bot" block: BotGuard tokens and mobile data.
         com.vitube.app.data.WebJs.init(this, http)
         com.vitube.app.data.Signals.init(this)
+        com.vitube.app.data.Relevance.init(filesDir)
         com.vitube.app.data.Cellular.init(this, http)
         PlayerManager.init(this)
         // Keep the home-screen widget current (it only redraws when what it shows changes).
